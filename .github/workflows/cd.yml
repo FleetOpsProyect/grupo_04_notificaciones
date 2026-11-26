@@ -3,7 +3,6 @@ name: CD - Despliegue
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read

@@ -47,7 +47,7 @@ EMAIL_TIMEOUT_MS=10000
 Gmail reescribe el `From`, por lo que `EMAIL_FROM` debe ser la misma cuenta de `SMTP_USER`. El envío
 tiene límites aproximados de 500 destinatarios/día y 100 destinatarios por mensaje. Gmail SMTP **no
 ofrece idempotencia**: si el proceso cae después de enviar y antes de marcar `SENT`, un reintento puede
-duplicar el correo. Se acepta entrega al menos una vez y se documenta como limitación.
+duplicar el correo. Se acepta entrega al menos una vez y se documenta como limitación. El smoke local y en EC2 se validó el 2026-11-25.
 
 Prueba local:
 
