@@ -34,6 +34,20 @@ const RecipientRole = Object.freeze({
   MAINTENANCE_TECHNICIAN: 'MAINTENANCE_TECHNICIAN',
   MANAGEMENT: 'MANAGEMENT',
   EMPLOYEE: 'EMPLOYEE',
+  DRIVER: 'DRIVER',
+});
+
+const RecipientEmailSource = Object.freeze({
+  EVENT: 'EVENT',
+  FIRESTORE_ROLE: 'FIRESTORE_ROLE',
+  FIRESTORE_DRIVER: 'FIRESTORE_DRIVER',
+  ENV_FALLBACK: 'ENV_FALLBACK',
+  MANUAL: 'MANUAL',
+});
+
+const DriverContactSource = Object.freeze({
+  EVENT: 'EVENT',
+  ADMIN: 'ADMIN',
 });
 
 const values = (object) => Object.freeze(Object.values(object));
@@ -45,10 +59,14 @@ module.exports = {
   AcknowledgementStatus,
   DeliveryStatus,
   RecipientRole,
+  RecipientEmailSource,
+  DriverContactSource,
   TYPE_VALUES: values(Type),
   SEVERITY_VALUES: values(Severity),
   ORIGIN_VALUES: values(Origin),
   ACKNOWLEDGEMENT_STATUS_VALUES: values(AcknowledgementStatus),
   DELIVERY_STATUS_VALUES: values(DeliveryStatus),
   RECIPIENT_ROLE_VALUES: values(RecipientRole),
+  RECIPIENT_EMAIL_SOURCE_VALUES: values(RecipientEmailSource),
+  DRIVER_CONTACT_SOURCE_VALUES: values(DriverContactSource),
 };

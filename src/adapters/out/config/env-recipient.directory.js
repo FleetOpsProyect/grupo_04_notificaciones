@@ -1,7 +1,7 @@
 const { RecipientRole } = require('../../../domain/enums');
 
 const createEnvRecipientDirectory = ({ recipients }) => ({
-  resolve(role, notification) {
+  async resolve(role, notification) {
     if (role === RecipientRole.EMPLOYEE) {
       return notification.recipient_email ?? null;
     }

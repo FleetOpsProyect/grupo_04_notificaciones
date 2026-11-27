@@ -52,7 +52,7 @@ const createDispatchPendingNotificationsUseCase = ({
         continue;
       }
       result.claimed += 1;
-      const recipient = recipientDirectory.resolve(claimed.recipient_role, claimed);
+      const recipient = await recipientDirectory.resolve(claimed.recipient_role, claimed);
       if (!recipient) {
         const failed = claimed.markFailed(now, 'RECIPIENT_NOT_CONFIGURED');
         await persistFailed(failed);

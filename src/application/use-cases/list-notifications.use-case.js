@@ -53,10 +53,12 @@ const createListNotificationsUseCase = ({ notificationRepository, recipientDirec
         byAcknowledgement[key] = value;
       }
     }
-    const content = result.items.map((notification) =>
-      toNotificationView(
-        notification,
-        recipientDirectory.resolve(notification.recipient_role, notification),
+    const content = await Promise.all(
+      result.items.map(async (notification) =>
+        toNotificationView(
+          notification,
+          await recipientDirectory.resolve(notification.recipient_role, notification),
+        ),
       ),
     );
     return {

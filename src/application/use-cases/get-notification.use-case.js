@@ -9,7 +9,7 @@ const createGetNotificationUseCase = ({ notificationRepository, recipientDirecto
     }
     return toNotificationView(
       notification,
-      recipientDirectory.resolve(notification.recipient_role, notification),
+      await recipientDirectory.resolve(notification.recipient_role, notification),
     );
   };
 };
