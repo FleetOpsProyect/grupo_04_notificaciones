@@ -1,7 +1,13 @@
 const { randomUUID } = require('node:crypto');
 const { Alert } = require('../../domain/entities/alert');
 const { Notification } = require('../../domain/entities/notification');
-const { AcknowledgementStatus, DeliveryStatus, Origin } = require('../../domain/enums');
+const {
+  AcknowledgementStatus,
+  DeliveryStatus,
+  Origin,
+  RecipientEmailSource,
+  RecipientRole,
+} = require('../../domain/enums');
 const { safeNotificationLogFields } = require('../shared/safe-log-fields');
 const { buildCreatedEvent } = require('../shared/notification-events');
 
@@ -11,11 +17,60 @@ const UNSUPPORTED_EVENT_TYPE = 'unsupported';
 const createProcessDomainEventUseCase = ({
   unitOfWork,
   registry,
+  recipientDirectory,
+  driverContactRepository = null,
   clock,
   metrics,
   logger,
   idGenerator = randomUUID,
 }) => {
+  const resolveWithSource = async (role, notification) => {
+    if (typeof recipientDirectory?.resolveWithSource === 'function') {
+      return recipientDirectory.resolveWithSource(role, notification);
+    }
+    const email = (await recipientDirectory?.resolve(role, notification)) ?? null;
+    return { email, source: null };
+  };
+
+  const resolveRecipients = async (notifications) =>
+    Promise.all(
+      notifications.map(async (item) => {
+        const recipientUserId = item.recipient_user_id ?? null;
+        if (item.recipient_email) {
+          return {
+            ...item,
+            recipient_user_id: recipientUserId,
+            recipient_email: item.recipient_email,
+            recipient_email_source:
+              item.recipient_role === RecipientRole.EMPLOYEE ||
+              item.recipient_role === RecipientRole.DRIVER
+                ? RecipientEmailSource.EVENT
+                : null,
+          };
+        }
+
+        if (item.recipient_role === RecipientRole.EMPLOYEE) {
+          return {
+            ...item,
+            recipient_user_id: recipientUserId,
+            recipient_email: null,
+            recipient_email_source: null,
+          };
+        }
+
+        const resolution = await resolveWithSource(item.recipient_role, {
+          recipient_user_id: recipientUserId,
+          recipient_email: null,
+        });
+        return {
+          ...item,
+          recipient_user_id: recipientUserId,
+          recipient_email: resolution.email ?? null,
+          recipient_email_source: resolution.source ?? null,
+        };
+      }),
+    );
+
   return async function processDomainEvent(envelope, context = {}) {
     const handler = registry.resolve(envelope.event_type);
     if (!handler) {
@@ -32,6 +87,17 @@ const createProcessDomainEventUseCase = ({
       metrics?.eventsProcessed?.inc({ event_type: envelope.event_type, result: 'IGNORED' });
       return { status: 'ignored', reason: 'no_notification_defined' };
     }
+
+    if (Array.isArray(plan.warnings)) {
+      for (const warning of plan.warnings) {
+        logger?.warn(
+          { event_id: envelope.event_id, event_type: envelope.event_type, warning },
+          'Evento con datos incompletos para destinatarios dinámicos',
+        );
+      }
+    }
+
+    const resolvedNotifications = await resolveRecipients(plan.notifications);
 
     const result = await unitOfWork.run(async (transaction) => {
       const alreadyProcessed = await transaction.processedEvents.exists(envelope.event_id);
@@ -56,14 +122,16 @@ const createProcessDomainEventUseCase = ({
       });
       await transaction.alerts.create(alert);
 
-      const notifications = plan.notifications.map((item) => {
+      const notifications = resolvedNotifications.map((item) => {
         const notification = new Notification({
           notification_id: idGenerator(),
           alert_id: alertId,
           type: plan.alert.type,
           severity: plan.alert.severity,
           recipient_role: item.recipient_role,
+          recipient_user_id: item.recipient_user_id ?? null,
           recipient_email: item.recipient_email ?? null,
+          recipient_email_source: item.recipient_email_source ?? null,
           subject: item.subject,
           message: item.message,
           reference_id: item.reference_id ?? plan.alert.reference_id ?? null,
@@ -112,6 +180,26 @@ const createProcessDomainEventUseCase = ({
         notification_ids: notifications.map((item) => item.notification_id),
       };
     });
+
+    if (result.status === 'processed' && plan.recipientContacts && driverContactRepository) {
+      try {
+        await driverContactRepository.upsertFromEvent({
+          ...plan.recipientContacts,
+          updated_at: clock.now(),
+          updated_by: plan.recipientContacts.event_type ?? envelope.event_type,
+        });
+      } catch (error) {
+        logger?.warn(
+          {
+            event_id: envelope.event_id,
+            driver_id: plan.recipientContacts.driver_id,
+            error_name: error?.name ?? null,
+            error_code: error?.code ?? null,
+          },
+          'No se pudo actualizar driver_contacts; la notificación se conserva',
+        );
+      }
+    }
 
     metrics?.eventsProcessed?.inc({
       event_type: envelope.event_type,

@@ -1,4 +1,4 @@
-const { RecipientRole } = require('../../../domain/enums');
+const { RecipientEmailSource, RecipientRole } = require('../../../domain/enums');
 
 const RECIPIENT_DIRECTORY_CACHE_TTL_MS = 30000;
 
@@ -51,10 +51,12 @@ const createFirestoreRecipientDirectory = ({
     }
 
     let email = null;
+    let source = null;
     try {
       const recipient = await notificationRecipientRepository.findByRole(role);
       if (recipient && recipient.active === true && isUsableEmail(recipient.email)) {
         email = recipient.email;
+        source = RecipientEmailSource.FIRESTORE_ROLE;
       }
     } catch (error) {
       logFailure({ recipient_role: role }, error);
@@ -62,16 +64,20 @@ const createFirestoreRecipientDirectory = ({
 
     if (email === null) {
       const fallback = fallbackRecipients[role];
-      email = isUsableEmail(fallback) ? fallback : null;
+      if (isUsableEmail(fallback)) {
+        email = fallback;
+        source = RecipientEmailSource.ENV_FALLBACK;
+      }
     }
 
-    writeCache(key, email, nowMs);
-    return email;
+    const resolution = { email, source };
+    writeCache(key, resolution, nowMs);
+    return resolution;
   };
 
   const resolveDriver = async (driverId, nowMs) => {
     if (!driverId) {
-      return null;
+      return { email: null, source: null };
     }
 
     const key = `driver:${driverId}`;
@@ -90,28 +96,38 @@ const createFirestoreRecipientDirectory = ({
       logFailure({ driver_id: driverId }, error);
     }
 
-    writeCache(key, email, nowMs);
-    return email;
+    const resolution = {
+      email,
+      source: email === null ? null : RecipientEmailSource.FIRESTORE_DRIVER,
+    };
+    writeCache(key, resolution, nowMs);
+    return resolution;
+  };
+
+  const resolveWithSource = async (role, notification = {}) => {
+    if (isUsableEmail(notification?.recipient_email)) {
+      return { email: notification.recipient_email, source: null };
+    }
+    if (role === RecipientRole.EMPLOYEE) {
+      return { email: null, source: null };
+    }
+
+    const nowMs = clock.now().getTime();
+    if (role === RecipientRole.DRIVER) {
+      return resolveDriver(notification?.recipient_user_id ?? null, nowMs);
+    }
+    if (FIXED_ROLES.has(role)) {
+      return resolveFixedRole(role, nowMs);
+    }
+    return { email: null, source: null };
   };
 
   return {
     async resolve(role, notification = {}) {
-      if (isUsableEmail(notification?.recipient_email)) {
-        return notification.recipient_email;
-      }
-      if (role === RecipientRole.EMPLOYEE) {
-        return null;
-      }
-
-      const nowMs = clock.now().getTime();
-      if (role === RecipientRole.DRIVER) {
-        return resolveDriver(notification?.recipient_user_id ?? null, nowMs);
-      }
-      if (FIXED_ROLES.has(role)) {
-        return resolveFixedRole(role, nowMs);
-      }
-      return null;
+      const resolution = await resolveWithSource(role, notification);
+      return resolution.email;
     },
+    resolveWithSource,
   };
 };
 

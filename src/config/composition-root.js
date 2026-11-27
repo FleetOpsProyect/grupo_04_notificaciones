@@ -117,12 +117,15 @@ const createContainer = (config) => {
   const processDomainEvent = createProcessDomainEventUseCase({
     unitOfWork,
     registry,
+    recipientDirectory,
+    driverContactRepository,
     clock,
     metrics,
     logger,
   });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
+    recipientDirectory,
     clock,
     metrics,
   });

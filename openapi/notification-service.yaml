@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FleetOps Notification Service API
-  version: 1.1.0
+  version: 1.2.0
   description: API del microservicio de Notificaciones de FleetOps (Grupo 04).
 servers:
   - url: http://localhost:3000
@@ -36,7 +36,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/CreateManualNotificationResponse'
         '400':
-          $ref: '#/components/responses/InvalidData'
+          description: >-
+            Datos inválidos. Para recipient_role=DRIVER, recipient_user_id es obligatorio
+            y el correo debe venir en recipient_email o existir en driver_contacts; si no
+            se resuelve, responde INVALID_DATA con errores[{ campo: recipient_email,
+            codigo: RECIPIENT_NOT_CONFIGURED }]. Para roles distintos de DRIVER,
+            recipient_user_id y recipient_email no se aceptan (VALUE_NOT_ALLOWED).
+            EMPLOYEE no se admite en la creación manual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
@@ -50,7 +60,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT, EMPLOYEE]
+            enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT, EMPLOYEE, DRIVER]
         - name: type
           in: query
           schema:
@@ -246,7 +256,24 @@ components:
           enum: [INFO, WARNING, CRITICAL]
         recipient_role:
           type: string
-          enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT]
+          enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT, DRIVER]
+        recipient_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          nullable: true
+          description: >-
+            Obligatorio para recipient_role=DRIVER (driver_id). No permitido para los
+            demás roles.
+        recipient_email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+          nullable: true
+          description: >-
+            Opcional para recipient_role=DRIVER. Si no se envía, se busca en
+            driver_contacts[recipient_user_id]. No permitido para los demás roles.
         message:
           type: string
           minLength: 1
@@ -289,7 +316,11 @@ components:
           enum: [INFO, WARNING, CRITICAL]
         recipient_role:
           type: string
-          enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT, EMPLOYEE]
+          enum: [FLEET_ADMINISTRATOR, MAINTENANCE_TECHNICIAN, MANAGEMENT, EMPLOYEE, DRIVER]
+        recipient_user_id:
+          type: string
+          nullable: true
+          description: driver_id para DRIVER, employee_id para EMPLOYEE y null para roles fijos.
         recipient_email:
           type: string
           nullable: true

@@ -161,6 +161,80 @@ describe('event handlers', () => {
     }
   });
 
+  test('documento de conductor genera notificación para administrador y conductor', () => {
+    const plan = documentExpiring.buildPlan(
+      eventEnvelope({
+        event_type: 'document_expiring_soon_event',
+        data: {
+          document_id: 'DOC-9',
+          document_type: 'LICENCIA',
+          owner_type: 'DRIVER',
+          owner_id: 'DRV-9',
+          driver_email: '  Conductor@Example.COM ',
+          expiration_date: '2026-12-01',
+          days_remaining: 5,
+        },
+      }),
+    );
+    expect(plan.notifications).toHaveLength(2);
+    expect(plan.notifications.map((item) => item.recipient_role)).toEqual([
+      'FLEET_ADMINISTRATOR',
+      'DRIVER',
+    ]);
+    expect(plan.notifications[1]).toMatchObject({
+      recipient_user_id: 'DRV-9',
+      recipient_email: 'conductor@example.com',
+    });
+    expect(plan.recipientContacts).toEqual({
+      driver_id: 'DRV-9',
+      email: 'conductor@example.com',
+      source: 'EVENT',
+      event_type: 'document_expiring_soon_event',
+    });
+  });
+
+  test('documento de conductor sin correo deja el snapshot null para resolverlo luego', () => {
+    const plan = documentExpired.buildPlan(
+      eventEnvelope({
+        event_type: 'document_expired_event',
+        data: {
+          document_id: 'DOC-10',
+          document_type: 'LICENCIA',
+          owner_type: 'DRIVER',
+          owner_id: 'DRV-10',
+          expiration_date: '2026-10-20',
+        },
+      }),
+    );
+    expect(plan.notifications).toHaveLength(2);
+    expect(plan.notifications[1]).toMatchObject({
+      recipient_role: 'DRIVER',
+      recipient_user_id: 'DRV-10',
+      recipient_email: null,
+    });
+    expect(plan.recipientContacts).toBeUndefined();
+  });
+
+  test('documento de vehículo no crea notificación al conductor', () => {
+    const plan = documentExpired.buildPlan(
+      eventEnvelope({
+        event_type: 'document_expired_event',
+        data: {
+          document_id: 'DOC-11',
+          document_type: 'SOAT',
+          owner_type: 'VEHICLE',
+          owner_id: 'VEH-11',
+          driver_id: 'DRV-11',
+          driver_email: 'conductor@example.com',
+          expiration_date: '2026-10-20',
+        },
+      }),
+    );
+    expect(plan.notifications).toHaveLength(1);
+    expect(plan.notifications[0].recipient_role).toBe('FLEET_ADMINISTRATOR');
+    expect(plan.recipientContacts).toBeUndefined();
+  });
+
   test('documento próximo rechaza días inválidos', () => {
     expect(() =>
       documentExpiring.buildPlan(
@@ -295,6 +369,74 @@ describe('event handlers', () => {
     );
     expect(spanish.alert.reference_id).toBe('FUEL-2');
     expect(spanish.alert.source_event_type).toBe('ConsumoAnomaloDetectadoEvent');
+  });
+
+  test('combustible con conductor genera administrador y conductor', () => {
+    const plan = fuelAnomalyHandler.buildPlan(
+      eventEnvelope({
+        event_type: 'fuel_anomaly_detected_event',
+        data: {
+          fuel_record_id: 'FUEL-9',
+          vehicle_id: 'VEH-9',
+          driver_id: 'DRV-9',
+          driver_email: 'Conductor@Example.com',
+          efficiency_km_per_gallon: 28.5,
+        },
+      }),
+    );
+    expect(plan.notifications).toHaveLength(2);
+    expect(plan.notifications.map((item) => item.recipient_role)).toEqual([
+      'FLEET_ADMINISTRATOR',
+      'DRIVER',
+    ]);
+    expect(plan.notifications[1]).toMatchObject({
+      recipient_user_id: 'DRV-9',
+      recipient_email: 'conductor@example.com',
+    });
+    expect(plan.recipientContacts).toEqual({
+      driver_id: 'DRV-9',
+      email: 'conductor@example.com',
+      source: 'EVENT',
+      event_type: 'fuel_anomaly_detected_event',
+    });
+  });
+
+  test('combustible con conductor sin correo deja el snapshot null', () => {
+    const plan = consumoAnomaloHandler.buildPlan(
+      eventEnvelope({
+        event_type: 'ConsumoAnomaloDetectadoEvent',
+        data: {
+          combustible_id: 'FUEL-10',
+          vehiculo_id: 'VEH-10',
+          driver_id: 'DRV-10',
+        },
+      }),
+    );
+    expect(plan.notifications).toHaveLength(2);
+    expect(plan.notifications[1]).toMatchObject({
+      recipient_role: 'DRIVER',
+      recipient_user_id: 'DRV-10',
+      recipient_email: null,
+    });
+  });
+
+  test('asignación interrumpida guarda recipient_user_id del empleado', () => {
+    const plan = assignment.buildPlan(
+      eventEnvelope({
+        event_type: 'interrupted_assignment_event',
+        data: {
+          assignment_id: 'ASG-9',
+          employee_id: 'EMP-9',
+          employee_email: 'empleado@example.com',
+        },
+      }),
+    );
+    expect(plan.notifications[0]).toMatchObject({
+      recipient_role: 'EMPLOYEE',
+      recipient_user_id: 'EMP-9',
+      recipient_email: 'empleado@example.com',
+    });
+    expect(plan.notifications).toHaveLength(1);
   });
 
   test('el sobre puede no traer datos y falla con error de validación', () => {
