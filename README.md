@@ -101,25 +101,25 @@ Ejecute las suites en secuencia, no en paralelo. Si el servicio local sigue acti
 
 Variables relevantes:
 
-| Variable                           | Uso                                                    |
-| ---------------------------------- | ------------------------------------------------------ |
-| `PORT`                             | Puerto HTTP, `3000` por defecto                        |
-| `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                     |
-| `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                            |
-| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                |
-| `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto              |
-| `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada  |
-| `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`         |
-| `EMAIL_PROVIDER`                   | `console` o `smtp`                                     |
-| `SMTP_HOST` / `SMTP_PORT`          | Servidor SMTP; Gmail `smtp.gmail.com` / `587`          |
-| `SMTP_SECURE` / `SMTP_REQUIRE_TLS` | TLS; para Gmail `false` / `true`                       |
-| `SMTP_USER` / `SMTP_PASSWORD`      | Cuenta Gmail y App Password de 16 caracteres           |
-| `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`     |
-| `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`   |
-| `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto  |
-| `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000` |
-| `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto          |
-| `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto   |
+| Variable                           | Uso                                                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `PORT`                             | Puerto HTTP, `3000` por defecto                                                                     |
+| `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                                                                  |
+| `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                                                                         |
+| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                                                             |
+| `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto                                                           |
+| `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada                                               |
+| `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`                                                      |
+| `EMAIL_PROVIDER`                   | `console` o `smtp`                                                                                  |
+| `SMTP_HOST` / `SMTP_PORT`          | Servidor SMTP; Gmail `smtp.gmail.com` / `587`                                                       |
+| `SMTP_SECURE` / `SMTP_REQUIRE_TLS` | TLS; para Gmail `false` / `true`                                                                    |
+| `SMTP_USER` / `SMTP_PASSWORD`      | Cuenta Gmail y App Password de 16 caracteres                                                        |
+| `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`                                                  |
+| `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`                                                |
+| `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto                                               |
+| `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000`                                              |
+| `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto                                                       |
+| `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
 | `RECIPIENT_*`                      | Correos de los roles fijos; **fallback** cuando `notification_recipients` no existe o está inactivo |
 
 ### Destinatarios dinámicos
@@ -138,17 +138,17 @@ interrumpida sigue notificando al empleado con `employee_email` (guarda `recipie
 
 ## Endpoints
 
-| Método | Ruta                                 | Descripción                                                    |
-| ------ | ------------------------------------ | -------------------------------------------------------------- |
+| Método | Ruta                                 | Descripción                                                                |
+| ------ | ------------------------------------ | -------------------------------------------------------------------------- |
 | `POST` | `/notifications`                     | Crea alerta y notificación manual; admite `DRIVER` con `recipient_user_id` |
-| `GET`  | `/notifications/status`              | Conteos agregados                                              |
-| `GET`  | `/notifications`                     | Listado con filtros (incluye `DRIVER`), paginación y resumen  |
-| `GET`  | `/notifications/:id`                 | Detalle con `recipient_user_id` y correo enmascarado           |
-| `PUT`  | `/notifications/:id/acknowledgement` | Reconocimiento idempotente                                     |
-| `GET`  | `/health`                            | Liveness                                                       |
-| `GET`  | `/ready`                             | Readiness; `503` solo si Firestore falla                       |
-| `GET`  | `/metrics`                           | Métricas Prometheus                                            |
-| `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto |
+| `GET`  | `/notifications/status`              | Conteos agregados                                                          |
+| `GET`  | `/notifications`                     | Listado con filtros (incluye `DRIVER`), paginación y resumen               |
+| `GET`  | `/notifications/:id`                 | Detalle con `recipient_user_id` y correo enmascarado                       |
+| `PUT`  | `/notifications/:id/acknowledgement` | Reconocimiento idempotente                                                 |
+| `GET`  | `/health`                            | Liveness                                                                   |
+| `GET`  | `/ready`                             | Readiness; `503` solo si Firestore falla                                   |
+| `GET`  | `/metrics`                           | Métricas Prometheus                                                        |
+| `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto             |
 
 Para `recipient_role = DRIVER`, `POST /notifications` exige `recipient_user_id` (driver_id) y resuelve el
 correo de `recipient_email` o de `driver_contacts`; sin correo resoluble responde `400` con
