@@ -7,10 +7,10 @@ const createGetNotificationUseCase = ({ notificationRepository, recipientDirecto
     if (notification === null) {
       throw new NotificationNotFoundError(notificationId);
     }
-    return toNotificationView(
-      notification,
-      recipientDirectory.resolve(notification.recipient_role, notification),
-    );
+    const recipientEmail =
+      notification.recipient_email ??
+      (await recipientDirectory.resolve(notification.recipient_role, notification));
+    return toNotificationView(notification, recipientEmail);
   };
 };
 

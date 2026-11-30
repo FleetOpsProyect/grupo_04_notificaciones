@@ -94,7 +94,8 @@ describe('CreateManualNotification', () => {
     expect(context.state.notifications.size).toBe(1);
     const notification = [...context.state.notifications.values()][0];
     expect(notification.origin).toBe(Origin.MANUAL);
-    expect(notification.recipient_email).toBeNull();
+    expect(notification.recipient_email).toBe('gerencia@example.com');
+    expect(notification.recipient_email_source).toBe('ENV_FALLBACK');
     expect(notification.acknowledgement_status).toBe(AcknowledgementStatus.PENDING);
   });
 
@@ -187,6 +188,308 @@ describe('consultas', () => {
     await expect(
       context.useCases.getNotification('00000000-0000-4000-8000-000000000099'),
     ).rejects.toBeInstanceOf(NotificationNotFoundError);
+  });
+});
+
+const driverContact = (overrides = {}) => ({
+  driver_id: 'DRV-1',
+  email: 'conductor@example.com',
+  active: true,
+  source: 'ADMIN',
+  updated_at: FIXED_NOW,
+  updated_by: 'admin@example.com',
+  ...overrides,
+});
+
+const documentEvent = (overrides = {}) =>
+  eventEnvelope({
+    event_type: 'document_expired_event',
+    data: {
+      document_id: 'DOC-1',
+      document_type: 'LICENCIA',
+      owner_type: 'DRIVER',
+      owner_id: 'DRV-1',
+      expiration_date: '2026-10-20',
+      ...overrides,
+    },
+  });
+
+describe('destinatarios dinámicos', () => {
+  test('documento de conductor con driver_email genera dos notificaciones con snapshot', async () => {
+    const context = createTestContext();
+    const processed = await context.useCases.processDomainEvent(
+      documentEvent({ driver_email: 'Conductor@Example.com' }),
+    );
+
+    expect(processed.notification_ids).toHaveLength(2);
+    const notifications = [...context.state.notifications.values()];
+    const admin = notifications.find((item) => item.recipient_role === 'FLEET_ADMINISTRATOR');
+    const driver = notifications.find((item) => item.recipient_role === 'DRIVER');
+    expect(admin.recipient_email).toBe('admin@example.com');
+    expect(admin.recipient_email_source).toBe('ENV_FALLBACK');
+    expect(driver).toMatchObject({
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'conductor@example.com',
+      recipient_email_source: 'EVENT',
+    });
+  });
+
+  test('documento de conductor sin correo usa driver_contacts para el snapshot', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+
+    await context.useCases.processDomainEvent(documentEvent());
+
+    const driver = [...context.state.notifications.values()].find(
+      (item) => item.recipient_role === 'DRIVER',
+    );
+    expect(driver).toMatchObject({
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'conductor@example.com',
+      recipient_email_source: 'FIRESTORE_DRIVER',
+    });
+  });
+
+  test('el snapshot no cambia si después se actualiza driver_contacts', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+
+    await context.useCases.processDomainEvent(documentEvent());
+    const original = [...context.state.notifications.values()].find(
+      (item) => item.recipient_role === 'DRIVER',
+    );
+
+    context.state.driverContacts.set(
+      'DRV-1',
+      driverContact({ email: 'nuevo@example.com', source: 'EVENT' }),
+    );
+    await context.useCases.processDomainEvent(
+      eventEnvelope({
+        event_id: '33333333-3333-4333-8333-333333333333',
+        event_type: 'document_expired_event',
+        data: {
+          document_id: 'DOC-2',
+          document_type: 'LICENCIA',
+          owner_type: 'DRIVER',
+          owner_id: 'DRV-1',
+          expiration_date: '2026-10-21',
+        },
+      }),
+    );
+
+    const updated = [...context.state.notifications.values()].find(
+      (item) => item.recipient_role === 'DRIVER' && item.reference_id === 'DOC-2',
+    );
+    expect(original.recipient_email).toBe('conductor@example.com');
+    expect(updated.recipient_email).toBe('nuevo@example.com');
+  });
+
+  test('una notificación antigua sin snapshot resuelve con el directorio al despachar', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+    const notification = new Notification({
+      notification_id: '00000000-0000-4000-8000-000000000077',
+      alert_id: 'alert-legacy',
+      type: Type.DOCUMENT,
+      severity: Severity.WARNING,
+      recipient_role: RecipientRole.DRIVER,
+      recipient_user_id: 'DRV-1',
+      recipient_email: null,
+      subject: 'Asunto',
+      message: 'Mensaje',
+      origin: Origin.EVENT,
+      correlation_id: 'corr',
+      next_attempt_at: FIXED_NOW,
+      created_at: FIXED_NOW,
+    });
+    context.state.notifications.set(notification.notification_id, notification);
+
+    const result = await context.useCases.dispatchPendingNotifications({ limit: 10 });
+
+    expect(result.sent).toBe(1);
+    expect(context.emailSender.send).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'conductor@example.com' }),
+    );
+  });
+
+  test('documento de conductor sin correo deja al conductor FAILED y envía al administrador', async () => {
+    const context = createTestContext();
+
+    await context.useCases.processDomainEvent(documentEvent());
+    const result = await context.useCases.dispatchPendingNotifications({ limit: 10 });
+
+    expect(result).toMatchObject({ claimed: 2, sent: 1, failed: 1 });
+    const notifications = [...context.state.notifications.values()];
+    const admin = notifications.find((item) => item.recipient_role === 'FLEET_ADMINISTRATOR');
+    const driver = notifications.find((item) => item.recipient_role === 'DRIVER');
+    expect(admin.delivery_status).toBe(DeliveryStatus.SENT);
+    expect(driver).toMatchObject({
+      delivery_status: DeliveryStatus.FAILED,
+      failure_reason: 'RECIPIENT_NOT_CONFIGURED',
+      recipient_email: null,
+    });
+  });
+
+  test('documento de vehículo genera solo la notificación del administrador', async () => {
+    const context = createTestContext();
+    const processed = await context.useCases.processDomainEvent(
+      documentEvent({ owner_type: 'VEHICLE', owner_id: 'VEH-1' }),
+    );
+
+    expect(processed.notification_ids).toHaveLength(1);
+    const [notification] = context.state.notifications.values();
+    expect(notification.recipient_role).toBe('FLEET_ADMINISTRATOR');
+  });
+
+  test('combustible genera administrador y conductor, con conductor FAILED si no hay correo', async () => {
+    const context = createTestContext();
+    const processed = await context.useCases.processDomainEvent(
+      eventEnvelope({
+        event_type: 'fuel_anomaly_detected_event',
+        data: {
+          fuel_record_id: 'FUEL-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+        },
+      }),
+    );
+    expect(processed.notification_ids).toHaveLength(2);
+
+    const result = await context.useCases.dispatchPendingNotifications({ limit: 10 });
+    expect(result).toMatchObject({ claimed: 2, sent: 1, failed: 1 });
+    const driver = [...context.state.notifications.values()].find(
+      (item) => item.recipient_role === 'DRIVER',
+    );
+    expect(driver.delivery_status).toBe(DeliveryStatus.FAILED);
+  });
+
+  test('actualiza driver_contacts desde el evento sin sobrescribir ADMIN', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+
+    await context.useCases.processDomainEvent(
+      documentEvent({ driver_email: 'evento@example.com' }),
+    );
+
+    expect(context.state.driverContacts.get('DRV-1')).toMatchObject({
+      email: 'conductor@example.com',
+      source: 'ADMIN',
+    });
+  });
+
+  test('crea driver_contacts desde el evento cuando no existe', async () => {
+    const context = createTestContext();
+
+    await context.useCases.processDomainEvent(
+      documentEvent({ driver_email: 'evento@example.com' }),
+    );
+
+    expect(context.state.driverContacts.get('DRV-1')).toMatchObject({
+      driver_id: 'DRV-1',
+      email: 'evento@example.com',
+      source: 'EVENT',
+    });
+  });
+
+  test('un fallo del upsert de contactos no revierte la notificación', async () => {
+    const context = createTestContext();
+    jest
+      .spyOn(context.repositories.driverContacts, 'upsertFromEvent')
+      .mockRejectedValueOnce(new Error('firestore caído'));
+
+    const processed = await context.useCases.processDomainEvent(
+      documentEvent({ driver_email: 'evento@example.com' }),
+    );
+
+    expect(processed.status).toBe('processed');
+    expect(context.state.notifications.size).toBe(2);
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ driver_id: 'DRV-1' }),
+      expect.stringContaining('driver_contacts'),
+    );
+  });
+
+  test('manual DRIVER con correo guarda snapshot del request', async () => {
+    const context = createTestContext();
+    const result = await context.useCases.createManualNotification(
+      manualInput({
+        recipient_role: RecipientRole.DRIVER,
+        recipient_user_id: 'DRV-1',
+        recipient_email: ' Conductor@Example.com ',
+      }),
+    );
+    const notification = context.state.notifications.get(result.notification_id);
+    expect(notification).toMatchObject({
+      recipient_role: RecipientRole.DRIVER,
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'conductor@example.com',
+      recipient_email_source: 'MANUAL',
+    });
+  });
+
+  test('manual DRIVER resuelve el correo desde driver_contacts', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+
+    const result = await context.useCases.createManualNotification(
+      manualInput({
+        recipient_role: RecipientRole.DRIVER,
+        recipient_user_id: 'DRV-1',
+      }),
+    );
+    const notification = context.state.notifications.get(result.notification_id);
+    expect(notification).toMatchObject({
+      recipient_email: 'conductor@example.com',
+      recipient_email_source: 'FIRESTORE_DRIVER',
+    });
+    expect(context.state.driverContacts.get('DRV-1').source).toBe('ADMIN');
+  });
+
+  test('manual DRIVER sin correo responde RECIPIENT_NOT_CONFIGURED', async () => {
+    const context = createTestContext();
+    await expect(
+      context.useCases.createManualNotification(
+        manualInput({ recipient_role: RecipientRole.DRIVER, recipient_user_id: 'DRV-1' }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      errors: [{ campo: 'recipient_email', codigo: 'RECIPIENT_NOT_CONFIGURED' }],
+    });
+  });
+
+  test('manual DRIVER exige recipient_user_id', async () => {
+    const context = createTestContext();
+    await expect(
+      context.useCases.createManualNotification(
+        manualInput({ recipient_role: RecipientRole.DRIVER, recipient_email: 'drv@example.com' }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      errors: [{ campo: 'recipient_user_id', codigo: 'REQUIRED' }],
+    });
+  });
+
+  test('manual con rol distinto de DRIVER rechaza recipient_email y recipient_user_id', async () => {
+    const context = createTestContext();
+    await expect(
+      context.useCases.createManualNotification(
+        manualInput({ recipient_role: RecipientRole.MANAGEMENT, recipient_email: 'x@example.com' }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      errors: [{ campo: 'recipient_email', codigo: 'VALUE_NOT_ALLOWED' }],
+    });
+    await expect(
+      context.useCases.createManualNotification(
+        manualInput({
+          recipient_role: RecipientRole.MANAGEMENT,
+          recipient_user_id: 'usr-1',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      errors: [{ campo: 'recipient_user_id', codigo: 'VALUE_NOT_ALLOWED' }],
+    });
   });
 });
 

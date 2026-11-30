@@ -7,6 +7,7 @@ const optionalShortText = shortText.optional();
 const mediumText = z.string().trim().min(1).max(200);
 const optionalMediumText = mediumText.optional();
 const emailText = z.string().trim().min(1).max(254);
+const optionalEmailText = emailText.optional();
 const isoDate = (message) =>
   z
     .string()
@@ -23,6 +24,7 @@ module.exports = {
   mediumText,
   optionalMediumText,
   emailText,
+  optionalEmailText,
   isoDate,
   optionalIsoDate,
 };

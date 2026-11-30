@@ -10,6 +10,12 @@ const {
   createNotificationFirestoreRepository,
 } = require('../adapters/out/firestore/notification.firestore.repository');
 const {
+  createNotificationRecipientFirestoreRepository,
+} = require('../adapters/out/firestore/notification-recipient.firestore.repository');
+const {
+  createDriverContactFirestoreRepository,
+} = require('../adapters/out/firestore/driver-contact.firestore.repository');
+const {
   createOutboxEventFirestoreRepository,
 } = require('../adapters/out/firestore/outbox-event.firestore.repository');
 const { createConsoleEmailSender } = require('../adapters/out/email/console-email-sender');
@@ -17,7 +23,9 @@ const { createSmtpEmailSender } = require('../adapters/out/email/smtp-email-send
 const {
   createResilientEmailSender,
 } = require('../adapters/out/email/resilient-email-sender.decorator');
-const { createEnvRecipientDirectory } = require('../adapters/out/config/env-recipient.directory');
+const {
+  createFirestoreRecipientDirectory,
+} = require('../adapters/out/firestore/firestore-recipient.directory');
 const { GetQueueAttributesCommand } = require('@aws-sdk/client-sqs');
 const { createSqsClient } = require('../adapters/out/sqs/sqs.client');
 const { createSnsClient } = require('../adapters/out/sns/sns.client');
@@ -67,10 +75,20 @@ const createContainer = (config) => {
 
   const alertRepository = createAlertFirestoreRepository(firestore.db);
   const notificationRepository = createNotificationFirestoreRepository(firestore.db, null, logger);
+  const notificationRecipientRepository = createNotificationRecipientFirestoreRepository(
+    firestore.db,
+  );
+  const driverContactRepository = createDriverContactFirestoreRepository(firestore.db);
   const outboxEventRepository = createOutboxEventFirestoreRepository(firestore.db);
   const unitOfWork = createFirestoreUnitOfWork(firestore.db);
   const registry = createEventHandlerRegistry();
-  const recipientDirectory = createEnvRecipientDirectory({ recipients: config.recipients });
+  const recipientDirectory = createFirestoreRecipientDirectory({
+    notificationRecipientRepository,
+    driverContactRepository,
+    fallbackRecipients: config.recipients,
+    clock,
+    logger,
+  });
 
   let baseEmailSender;
   if (config.email.provider === 'smtp') {
@@ -99,12 +117,15 @@ const createContainer = (config) => {
   const processDomainEvent = createProcessDomainEventUseCase({
     unitOfWork,
     registry,
+    recipientDirectory,
+    driverContactRepository,
     clock,
     metrics,
     logger,
   });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
+    recipientDirectory,
     clock,
     metrics,
   });
@@ -240,6 +261,9 @@ const createContainer = (config) => {
     emailSender,
     unitOfWork,
     outboxEventRepository,
+    notificationRecipientRepository,
+    driverContactRepository,
+    recipientDirectory,
     broker: {
       type: 'sqs',
       deadLetterPublisher,

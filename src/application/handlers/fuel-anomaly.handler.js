@@ -1,9 +1,10 @@
 const { z } = require('zod');
 const { Type, Severity, RecipientRole } = require('../../domain/enums');
+const { normalizeRecipientEmail } = require('../../domain/value-objects/recipient-email');
 const { createNotificationPlan } = require('../shared/notification-plan');
 const { buildFuelAnomalyTemplate } = require('../templates/fuel-anomaly.template');
 const { parseEventData } = require('./event-data');
-const { optionalIdentifier, optionalIsoDate } = require('./event-fields');
+const { optionalIdentifier, optionalIsoDate, optionalEmailText } = require('./event-fields');
 
 const ALIAS_EVENT_TYPES = Object.freeze([
   'fuel_anomaly_detected_event',
@@ -19,6 +20,7 @@ const fuelAnomalySchema = z
     vehicle_id: optionalIdentifier,
     vehiculo_id: optionalIdentifier,
     driver_id: optionalIdentifier,
+    driver_email: optionalEmailText,
     route_id: optionalIdentifier,
     ruta_id: optionalIdentifier,
     efficiency_km_per_gallon: z.coerce.number().optional(),
@@ -44,6 +46,40 @@ const buildPlan = (envelope) => {
     averageEfficiency: data.average_efficiency_km_per_gallon ?? data.rendimiento_promedio,
     gallonsPurchased: data.gallons_purchased ?? data.galones_comprados,
   });
+  const notifications = [
+    {
+      recipient_role: RecipientRole.FLEET_ADMINISTRATOR,
+      recipient_email: null,
+      subject: template.subject,
+      message: template.message,
+      reference_id: fuelRecordId,
+    },
+  ];
+  const warnings = [];
+  let recipientContacts = null;
+
+  if (data.driver_id) {
+    const driverEmail = data.driver_email ? normalizeRecipientEmail(data.driver_email) : null;
+    notifications.push({
+      recipient_role: RecipientRole.DRIVER,
+      recipient_user_id: data.driver_id,
+      recipient_email: driverEmail,
+      subject: template.subject,
+      message: template.message,
+      reference_id: fuelRecordId,
+    });
+    if (driverEmail) {
+      recipientContacts = {
+        driver_id: data.driver_id,
+        email: driverEmail,
+        source: 'EVENT',
+        event_type: envelope.event_type,
+      };
+    }
+  } else {
+    warnings.push('fuel_without_driver_id');
+  }
+
   return createNotificationPlan({
     alert: {
       source_event_type: envelope.event_type,
@@ -52,15 +88,9 @@ const buildPlan = (envelope) => {
       severity: Severity.WARNING,
       reference_id: fuelRecordId,
     },
-    notifications: [
-      {
-        recipient_role: RecipientRole.FLEET_ADMINISTRATOR,
-        recipient_email: null,
-        subject: template.subject,
-        message: template.message,
-        reference_id: fuelRecordId,
-      },
-    ],
+    notifications,
+    recipientContacts,
+    warnings,
   });
 };
 

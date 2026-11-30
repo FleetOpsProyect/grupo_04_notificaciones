@@ -46,6 +46,7 @@ const buildPlan = (envelope) => {
     notifications: [
       {
         recipient_role: RecipientRole.EMPLOYEE,
+        recipient_user_id: data.employee_id ?? null,
         recipient_email: recipientEmail,
         subject: template.subject,
         message: template.message,
