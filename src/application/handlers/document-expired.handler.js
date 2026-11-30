@@ -1,8 +1,8 @@
 const { z } = require('zod');
-const { Type, Severity, RecipientRole } = require('../../domain/enums');
-const { normalizeRecipientEmail } = require('../../domain/value-objects/recipient-email');
+const { Type, Severity } = require('../../domain/enums');
 const { createNotificationPlan } = require('../shared/notification-plan');
 const { buildDocumentExpiredTemplate } = require('../templates/document-expired.template');
+const { buildDocumentNotifications } = require('./document-notifications');
 const { parseEventData } = require('./event-data');
 const {
   identifier,
@@ -34,44 +34,12 @@ const buildPlan = (envelope) => {
     ownerId: data.owner_id,
     expirationDate: data.expiration_date,
   });
-  const notifications = [
-    {
-      recipient_role: RecipientRole.FLEET_ADMINISTRATOR,
-      recipient_email: null,
-      subject: template.subject,
-      message: template.message,
-      reference_id: data.document_id,
-    },
-  ];
-  const warnings = [];
-  let recipientContacts = null;
-
-  if (data.owner_type === 'DRIVER') {
-    const driverId = data.owner_id ?? data.driver_id ?? null;
-    const driverEmail = data.driver_email ? normalizeRecipientEmail(data.driver_email) : null;
-    if (driverId) {
-      notifications.push({
-        recipient_role: RecipientRole.DRIVER,
-        recipient_user_id: driverId,
-        recipient_email: driverEmail,
-        subject: template.subject,
-        message: template.message,
-        reference_id: data.document_id,
-      });
-    } else {
-      warnings.push('document_without_driver_id');
-    }
-    if (driverId && driverEmail) {
-      recipientContacts = {
-        driver_id: driverId,
-        email: driverEmail,
-        source: 'EVENT',
-        event_type: eventType,
-      };
-    }
-  } else if (data.owner_type !== 'VEHICLE') {
-    warnings.push('document_with_unknown_owner_type');
-  }
+  const { notifications, recipientContacts, warnings } = buildDocumentNotifications({
+    template,
+    documentId: data.document_id,
+    data,
+    eventType,
+  });
 
   return createNotificationPlan({
     alert: {
