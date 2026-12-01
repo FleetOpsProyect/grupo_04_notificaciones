@@ -4,7 +4,14 @@ const { normalizeRecipientEmail } = require('../../domain/value-objects/recipien
 const { createNotificationPlan } = require('../shared/notification-plan');
 const { buildFuelAnomalyTemplate } = require('../templates/fuel-anomaly.template');
 const { parseEventData } = require('./event-data');
-const { optionalIdentifier, optionalIsoDate, optionalEmailText } = require('./event-fields');
+const {
+  identifier,
+  optionalIdentifier,
+  optionalIsoDate,
+  isoDateStrict,
+  optionalEmailText,
+  requiredNumber,
+} = require('./event-fields');
 
 const ALIAS_EVENT_TYPES = Object.freeze([
   'fuel_anomaly_detected_event',
@@ -13,38 +20,41 @@ const ALIAS_EVENT_TYPES = Object.freeze([
 
 const fuelAnomalySchema = z
   .object({
-    fuel_record_id: optionalIdentifier,
+    fuel_record_id: identifier,
     combustible_id: optionalIdentifier,
-    assignment_id: optionalIdentifier,
+    assignment_id: identifier,
     asignacion_id: optionalIdentifier,
-    vehicle_id: optionalIdentifier,
+    vehicle_id: identifier,
     vehiculo_id: optionalIdentifier,
     driver_id: optionalIdentifier,
     driver_email: optionalEmailText,
-    route_id: optionalIdentifier,
+    route_id: identifier,
     ruta_id: optionalIdentifier,
-    efficiency_km_per_gallon: z.coerce.number().optional(),
+    efficiency_km_per_gallon: requiredNumber,
     rendimiento: z.coerce.number().optional(),
-    average_efficiency_km_per_gallon: z.coerce.number().optional(),
+    average_efficiency_km_per_gallon: requiredNumber,
     rendimiento_promedio: z.coerce.number().optional(),
-    gallons_purchased: z.coerce.number().optional(),
+    gallons_purchased: requiredNumber,
     galones_comprados: z.coerce.number().optional(),
-    total_cost: z.coerce.number().optional(),
+    total_cost: requiredNumber,
     costo_total: z.coerce.number().optional(),
-    recorded_at: optionalIsoDate('recorded_at debe ser ISO 8601'),
+    recorded_at: isoDateStrict('recorded_at debe ser ISO 8601'),
     fecha_registro: optionalIsoDate('fecha_registro debe ser ISO 8601'),
+    odometer_km: z.unknown().optional(),
+    full_tank: z.unknown().optional(),
+    anomalous_consumption: z.unknown().optional(),
   })
   .passthrough();
 
 const buildPlan = (envelope) => {
   const data = parseEventData(fuelAnomalySchema, envelope.data, envelope.event_type);
-  const fuelRecordId = data.fuel_record_id ?? data.combustible_id ?? null;
+  const fuelRecordId = data.fuel_record_id;
   const template = buildFuelAnomalyTemplate({
     fuelRecordId,
-    vehicleId: data.vehicle_id ?? data.vehiculo_id,
-    efficiency: data.efficiency_km_per_gallon ?? data.rendimiento,
-    averageEfficiency: data.average_efficiency_km_per_gallon ?? data.rendimiento_promedio,
-    gallonsPurchased: data.gallons_purchased ?? data.galones_comprados,
+    vehicleId: data.vehicle_id,
+    efficiency: data.efficiency_km_per_gallon,
+    averageEfficiency: data.average_efficiency_km_per_gallon,
+    totalCost: data.total_cost,
   });
   const notifications = [
     {

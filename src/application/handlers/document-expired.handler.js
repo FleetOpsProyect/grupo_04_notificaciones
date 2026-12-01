@@ -7,8 +7,8 @@ const { parseEventData } = require('./event-data');
 const {
   identifier,
   optionalIdentifier,
-  optionalShortText,
-  optionalIsoDate,
+  shortText,
+  isoDateStrict,
   optionalEmailText,
 } = require('./event-fields');
 
@@ -16,12 +16,12 @@ const eventType = 'document_expired_event';
 const documentExpiredSchema = z
   .object({
     document_id: identifier,
-    document_type: optionalShortText,
-    owner_type: optionalShortText,
-    owner_id: optionalIdentifier,
+    document_type: shortText,
+    owner_type: shortText,
+    owner_id: identifier,
     driver_id: optionalIdentifier,
     driver_email: optionalEmailText,
-    expiration_date: optionalIsoDate('expiration_date debe ser ISO 8601'),
+    expiration_date: isoDateStrict('expiration_date debe ser ISO 8601'),
   })
   .passthrough();
 
