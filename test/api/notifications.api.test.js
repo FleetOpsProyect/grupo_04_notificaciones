@@ -223,7 +223,11 @@ describe('HTTP API de notificaciones', () => {
         event_type: 'interrupted_assignment_event',
         data: {
           assignment_id: 'ASG-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+          employee_id: 'EMP-1',
           employee_email: 'empleado@example.com',
+          incident_id: 'INC-1',
           reassignment_result: 'MANUAL_REQUIRED',
         },
       }),

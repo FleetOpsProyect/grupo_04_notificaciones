@@ -86,7 +86,11 @@ describe('event handlers', () => {
         event_type: 'interrupted_assignment_event',
         data: {
           assignment_id: 'ASG-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+          employee_id: 'EMP-1',
           employee_email: '  Empleado@Example.COM ',
+          incident_id: 'INC-1',
           reassignment_result: 'AUTOMATIC_SUCCESSFUL',
           new_assignment_id: 'ASG-2',
         },
@@ -102,23 +106,40 @@ describe('event handlers', () => {
     expect(plan.notifications[0].message).toContain('ASG-2');
   });
 
-  test('asignación sin resultado queda WARNING y tolera campos opcionales', () => {
+  test('asignación con reasignación manual queda WARNING y tolera new_assignment_id ausente', () => {
     const plan = assignment.buildPlan(
       eventEnvelope({
         event_type: 'interrupted_assignment_event',
-        data: { assignment_id: 'ASG-1', employee_email: 'empleado@example.com' },
+        data: {
+          assignment_id: 'ASG-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+          employee_id: 'EMP-1',
+          employee_email: 'empleado@example.com',
+          incident_id: 'INC-1',
+          reassignment_result: 'MANUAL_REQUIRED',
+        },
       }),
     );
     expect(plan.alert.severity).toBe(Severity.WARNING);
-    expect(plan.notifications[0].message).toContain('pendiente');
+    expect(plan.notifications[0].message).toContain('nueva solicitud');
   });
 
   test('asignación rechaza correo inválido y resultado inválido', () => {
+    const validData = {
+      assignment_id: 'ASG-1',
+      vehicle_id: 'VEH-1',
+      driver_id: 'DRV-1',
+      employee_id: 'EMP-1',
+      employee_email: 'empleado@example.com',
+      incident_id: 'INC-1',
+      reassignment_result: 'MANUAL_REQUIRED',
+    };
     expect(() =>
       assignment.buildPlan(
         eventEnvelope({
           event_type: 'interrupted_assignment_event',
-          data: { assignment_id: 'ASG-1', employee_email: 'no-email' },
+          data: { ...validData, employee_email: 'no-email' },
         }),
       ),
     ).toThrow(InvalidDataError);
@@ -126,11 +147,7 @@ describe('event handlers', () => {
       assignment.buildPlan(
         eventEnvelope({
           event_type: 'interrupted_assignment_event',
-          data: {
-            assignment_id: 'ASG-1',
-            employee_email: 'a@b.co',
-            reassignment_result: 'OTRO',
-          },
+          data: { ...validData, reassignment_result: 'OTRO' },
         }),
       ),
     ).toThrow(InvalidDataError);
@@ -172,6 +189,7 @@ describe('event handlers', () => {
           owner_id: 'DRV-9',
           driver_email: '  Conductor@Example.COM ',
           expiration_date: '2026-12-01',
+          threshold_days: 7,
           days_remaining: 5,
         },
       }),
@@ -240,7 +258,15 @@ describe('event handlers', () => {
       documentExpiring.buildPlan(
         eventEnvelope({
           event_type: 'document_expiring_soon_event',
-          data: { document_id: 'DOC-1', days_remaining: -1 },
+          data: {
+            document_id: 'DOC-1',
+            document_type: 'SOAT',
+            owner_type: 'VEHICLE',
+            owner_id: 'VEH-1',
+            expiration_date: '2026-11-25',
+            threshold_days: 30,
+            days_remaining: -1,
+          },
         }),
       ),
     ).toThrow(InvalidDataError);
@@ -334,18 +360,20 @@ describe('event handlers', () => {
     ).toThrow(InvalidDataError);
   });
 
-  test('combustible acepta ambos alias y payload en inglés o español', () => {
+  test('combustible usa el contrato v8 y tolera el alias del evento y campos en español', () => {
+    const v8Data = {
+      fuel_record_id: 'FUEL-1',
+      assignment_id: 'ASG-1',
+      vehicle_id: 'VEH-1',
+      route_id: 'RUT-1',
+      efficiency_km_per_gallon: 28.5,
+      average_efficiency_km_per_gallon: 42.1,
+      gallons_purchased: 10,
+      total_cost: 165000,
+      recorded_at: '2026-10-28T10:15:00-05:00',
+    };
     const english = fuelAnomalyHandler.buildPlan(
-      eventEnvelope({
-        event_type: 'fuel_anomaly_detected_event',
-        data: {
-          fuel_record_id: 'FUEL-1',
-          vehicle_id: 'VEH-1',
-          efficiency_km_per_gallon: 28.5,
-          average_efficiency_km_per_gallon: 42.1,
-          gallons_purchased: 10,
-        },
-      }),
+      eventEnvelope({ event_type: 'fuel_anomaly_detected_event', data: v8Data }),
     );
     expect(english.alert).toMatchObject({
       type: Type.FUEL,
@@ -354,21 +382,29 @@ describe('event handlers', () => {
     });
     expect(english.notifications).toHaveLength(1);
     expect(english.notifications[0].recipient_role).toBe('FLEET_ADMINISTRATOR');
-    expect(english.notifications[0].message).toContain('28,50');
+    expect(english.notifications[0].subject).toBe(
+      '[FleetOps] Consumo anómalo en el vehículo VEH-1',
+    );
+    expect(english.notifications[0].message).toBe(
+      'Consumo anómalo en el vehículo VEH-1: 28,50 km/gal frente a un promedio de 42,10 ' +
+        'km/gal. Tanqueo: FUEL-1. Costo: 165.000,00 COP.',
+    );
 
-    const spanish = consumoAnomaloHandler.buildPlan(
+    const alias = consumoAnomaloHandler.buildPlan(
       eventEnvelope({
         event_type: 'ConsumoAnomaloDetectadoEvent',
         data: {
-          combustible_id: 'FUEL-2',
-          vehiculo_id: 'VEH-2',
+          ...v8Data,
+          fuel_record_id: 'FUEL-2',
+          vehicle_id: 'VEH-2',
+          combustible_id: 'FUEL-ALIAS',
+          vehiculo_id: 'VEH-ALIAS',
           rendimiento: 30,
-          rendimiento_promedio: 45,
         },
       }),
     );
-    expect(spanish.alert.reference_id).toBe('FUEL-2');
-    expect(spanish.alert.source_event_type).toBe('ConsumoAnomaloDetectadoEvent');
+    expect(alias.alert.reference_id).toBe('FUEL-2');
+    expect(alias.alert.source_event_type).toBe('ConsumoAnomaloDetectadoEvent');
   });
 
   test('combustible con conductor genera administrador y conductor', () => {
@@ -377,10 +413,16 @@ describe('event handlers', () => {
         event_type: 'fuel_anomaly_detected_event',
         data: {
           fuel_record_id: 'FUEL-9',
+          assignment_id: 'ASG-9',
           vehicle_id: 'VEH-9',
+          route_id: 'RUT-9',
           driver_id: 'DRV-9',
           driver_email: 'Conductor@Example.com',
           efficiency_km_per_gallon: 28.5,
+          average_efficiency_km_per_gallon: 42.1,
+          gallons_purchased: 10,
+          total_cost: 165000,
+          recorded_at: '2026-10-28T10:15:00-05:00',
         },
       }),
     );
@@ -406,9 +448,16 @@ describe('event handlers', () => {
       eventEnvelope({
         event_type: 'ConsumoAnomaloDetectadoEvent',
         data: {
-          combustible_id: 'FUEL-10',
-          vehiculo_id: 'VEH-10',
+          fuel_record_id: 'FUEL-10',
+          assignment_id: 'ASG-10',
+          vehicle_id: 'VEH-10',
+          route_id: 'RUT-10',
           driver_id: 'DRV-10',
+          efficiency_km_per_gallon: 28.5,
+          average_efficiency_km_per_gallon: 42.1,
+          gallons_purchased: 10,
+          total_cost: 165000,
+          recorded_at: '2026-10-28T10:15:00-05:00',
         },
       }),
     );
@@ -426,8 +475,12 @@ describe('event handlers', () => {
         event_type: 'interrupted_assignment_event',
         data: {
           assignment_id: 'ASG-9',
+          vehicle_id: 'VEH-9',
+          driver_id: 'DRV-9',
           employee_id: 'EMP-9',
           employee_email: 'empleado@example.com',
+          incident_id: 'INC-9',
+          reassignment_result: 'MANUAL_REQUIRED',
         },
       }),
     );

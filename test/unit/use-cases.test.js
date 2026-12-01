@@ -173,7 +173,11 @@ describe('consultas', () => {
         event_type: 'interrupted_assignment_event',
         data: {
           assignment_id: 'ASG-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+          employee_id: 'EMP-1',
           employee_email: 'empleado@example.com',
+          incident_id: 'INC-1',
           reassignment_result: 'MANUAL_REQUIRED',
         },
       }),
@@ -348,8 +352,15 @@ describe('destinatarios dinámicos', () => {
         event_type: 'fuel_anomaly_detected_event',
         data: {
           fuel_record_id: 'FUEL-1',
+          assignment_id: 'ASG-1',
           vehicle_id: 'VEH-1',
+          route_id: 'RUT-1',
           driver_id: 'DRV-1',
+          efficiency_km_per_gallon: 28.5,
+          average_efficiency_km_per_gallon: 42.1,
+          gallons_purchased: 10,
+          total_cost: 165000,
+          recorded_at: '2026-10-28T10:15:00-05:00',
         },
       }),
     );

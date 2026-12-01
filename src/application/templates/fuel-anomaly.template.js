@@ -13,30 +13,14 @@ const buildFuelAnomalyTemplate = ({
   vehicleId,
   efficiency,
   averageEfficiency,
-  gallonsPurchased,
+  totalCost,
 }) => {
-  const subject = `[FleetOps] Consumo anómalo detectado${vehicleId ? ` en ${vehicleId}` : ''}`;
-  const lines = ['Se detectó un consumo de combustible anómalo.'];
-  if (fuelRecordId) {
-    lines.push(`Registro de combustible: ${fuelRecordId}`);
-  }
-  if (vehicleId) {
-    lines.push(`Vehículo: ${vehicleId}`);
-  }
-  const efficiencyText = formatDecimal(efficiency);
-  if (efficiencyText !== null) {
-    lines.push(`Rendimiento obtenido: ${efficiencyText} km/galón`);
-  }
-  const averageText = formatDecimal(averageEfficiency);
-  if (averageText !== null) {
-    lines.push(`Promedio del vehículo: ${averageText} km/galón`);
-  }
-  const gallonsText = formatDecimal(gallonsPurchased);
-  if (gallonsText !== null) {
-    lines.push(`Galones comprados: ${gallonsText}`);
-  }
-  lines.push('Revise el registro en FleetOps.');
-  return { subject, message: lines.join('\n') };
+  const subject = `[FleetOps] Consumo anómalo en el vehículo ${vehicleId}`;
+  const message =
+    `Consumo anómalo en el vehículo ${vehicleId}: ${formatDecimal(efficiency)} km/gal ` +
+    `frente a un promedio de ${formatDecimal(averageEfficiency)} km/gal. ` +
+    `Tanqueo: ${fuelRecordId}. Costo: ${formatDecimal(totalCost)} COP.`;
+  return { subject, message };
 };
 
 module.exports = { buildFuelAnomalyTemplate };
