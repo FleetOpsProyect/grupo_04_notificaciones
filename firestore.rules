@@ -1,0 +1,43 @@
+rules_version = '2';
+
+// Reglas de seguridad de Firestore del microservicio de Notificaciones (FleetOps G04).
+//
+// Alcance (leer antes de desplegar):
+// - Estas reglas SOLO se aplican a clientes que usan los SDK de Firebase (web, mobile,
+//   REST con token de usuario o sin autenticación).
+// - NO restringen el Admin SDK ni la consola de Firebase. El servicio escribe con una
+//   cuenta de servicio (Admin SDK) y la operación administra los documentos desde la
+//   consola; ese es el modelo operativo aceptado. El objetivo aqui es defensa en
+//   profundidad para clientes: ninguna aplicacion cliente debe leer ni escribir el
+//   directorio de destinatarios.
+// - Este archivo reemplaza el conjunto completo de reglas al desplegarse. Si el mismo
+//   proyecto Firestore tiene otras colecciones usadas por clientes, fusionar estas
+//   reglas con las existentes antes del deploy; las colecciones sin match quedan
+//   denegadas por defecto.
+//
+// Despliegue manual al proyecto real (lo ejecuta G4, no la sesion de codigo):
+//   1. firebase login
+//   2. firebase use <project-id>
+//   3. firebase deploy --only firestore:rules
+//   4. Verificar en Firebase Console > Firestore > Reglas que el contenido coincide
+//      con este archivo.
+//   5. Opcional: probar desde un SDK cliente que una lectura de
+//      notification_recipients o driver_contacts devuelve PERMISSION_DENIED.
+//
+// Emulador local:
+//   firebase emulators:start --only firestore
+// (firebase.json referencia este archivo, por lo que el emulador lo aplica).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Directorio de destinatarios fijos (roles). Solo Admin SDK/consola.
+    match /notification_recipients/{role} {
+      allow read, write: if false;
+    }
+
+    // Cache de contactos de conductores (dato personal). Solo Admin SDK/consola.
+    match /driver_contacts/{driverId} {
+      allow read, write: if false;
+    }
+  }
+}
