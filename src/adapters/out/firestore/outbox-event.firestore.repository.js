@@ -86,6 +86,23 @@ const createOutboxEventFirestoreRepository = (db, transaction = null) => {
         }),
       );
     },
+
+    async markDead(eventId, deadAt) {
+      await guard(() =>
+        update(collection.doc(eventId), {
+          status: 'DEAD',
+          dead_at: toTimestamp(deadAt),
+          next_attempt_at: null,
+        }),
+      );
+    },
+
+    async countByStatus(status) {
+      return guard(async () => {
+        const snapshot = await collection.where('status', '==', status).count().get();
+        return snapshot.data().count;
+      });
+    },
   };
 };
 

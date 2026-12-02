@@ -46,6 +46,39 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     buckets: [0.01, 0.05, 0.1, 0.3, 0.5, 1, 2, 5],
     registers: [registry],
   });
+  const queueDepth = new client.Gauge({
+    name: 'queue_depth',
+    help: 'Mensajes aproximados disponibles en la cola principal',
+    registers: [registry],
+  });
+  const dlqDepth = new client.Gauge({
+    name: 'dlq_depth',
+    help: 'Mensajes aproximados disponibles en la DLQ',
+    registers: [registry],
+  });
+  const oldestMessageAge = new client.Gauge({
+    name: 'oldest_message_age_seconds',
+    help: 'Antigüedad del mensaje más antiguo por cola (mejor esfuerzo; 0 si el broker no expone el atributo)',
+    labelNames: ['queue'],
+    registers: [registry],
+  });
+  const outboxPending = new client.Gauge({
+    name: 'outbox_pending',
+    help: 'Eventos de outbox en estado PENDING',
+    registers: [registry],
+  });
+  const notificationsCreatedByEvent = new client.Counter({
+    name: 'notifications_created_by_event_total',
+    help: 'Notificaciones creadas a partir de eventos de dominio por tipo de evento',
+    labelNames: ['event_type'],
+    registers: [registry],
+  });
+  const outboxDead = new client.Counter({
+    name: 'outbox_dead_total',
+    help: 'Eventos de outbox agotados y marcados como DEAD por tipo de evento',
+    labelNames: ['event_type'],
+    registers: [registry],
+  });
 
   const setCircuitBreakerState = (state) => {
     for (const value of ['closed', 'halfOpen', 'open']) {
@@ -72,6 +105,12 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     dlqMessages,
     circuitBreakerState,
     setCircuitBreakerState,
+    queueDepth,
+    dlqDepth,
+    oldestMessageAge,
+    outboxPending,
+    notificationsCreatedByEvent,
+    outboxDead,
     middleware,
     contentType: registry.contentType,
     render: () => registry.metrics(),

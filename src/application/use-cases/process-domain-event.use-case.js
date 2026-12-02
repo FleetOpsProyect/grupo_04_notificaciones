@@ -201,6 +201,12 @@ const createProcessDomainEventUseCase = ({
       }
     }
 
+    if (result.status === 'processed') {
+      for (let index = 0; index < result.notification_ids.length; index += 1) {
+        metrics?.notificationsCreatedByEvent?.inc({ event_type: envelope.event_type });
+      }
+    }
+
     metrics?.eventsProcessed?.inc({
       event_type: envelope.event_type,
       result: result.status === 'duplicate' ? 'DUPLICATE' : 'OK',

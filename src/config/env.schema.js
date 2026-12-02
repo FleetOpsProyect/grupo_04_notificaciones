@@ -108,6 +108,13 @@ const envSchema = z
     OUTBOX_BATCH_SIZE: integer(20, 1),
     OUTBOX_LEASE_MS: integer(30000, 1),
     OUTBOX_RETRY_DELAYS_MS: z.string().default('5000,30000,120000'),
+    OUTBOX_MAX_ATTEMPTS: z.preprocess(
+      (value) => (value === undefined || value === '' ? undefined : Number(value)),
+      z.number().int().min(1).optional(),
+    ),
+
+    METRICS_REFRESH_INTERVAL_MS: integer(15000, 1),
+    METRICS_QUERY_TIMEOUT_MS: integer(2000, 1),
 
     CONSUMER_RETRY_DELAYS_MS: z.string().default('2000,10000,30000'),
 
@@ -155,6 +162,7 @@ const loadConfig = (environment = process.env) => {
   if (outboxRetryDelays.some((item) => !Number.isFinite(item) || item < 0)) {
     throw new Error('OUTBOX_RETRY_DELAYS_MS contiene valores inválidos');
   }
+  const outboxMaxAttempts = value.OUTBOX_MAX_ATTEMPTS ?? outboxRetryDelays.length + 1;
 
   return Object.freeze({
     nodeEnv: value.NODE_ENV,
@@ -219,6 +227,11 @@ const loadConfig = (environment = process.env) => {
       batchSize: value.OUTBOX_BATCH_SIZE,
       leaseMs: value.OUTBOX_LEASE_MS,
       retryDelaysMs: Object.freeze(outboxRetryDelays),
+      maxAttempts: outboxMaxAttempts,
+    }),
+    metrics: Object.freeze({
+      refreshIntervalMs: value.METRICS_REFRESH_INTERVAL_MS,
+      queryTimeoutMs: value.METRICS_QUERY_TIMEOUT_MS,
     }),
     recipients: Object.freeze({
       FLEET_ADMINISTRATOR: value.RECIPIENT_FLEET_ADMINISTRATOR,

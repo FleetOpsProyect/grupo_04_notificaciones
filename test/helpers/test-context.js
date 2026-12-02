@@ -48,6 +48,8 @@ const createTestMetrics = () => ({
   deliveryTotal: { inc: jest.fn() },
   eventsProcessed: { inc: jest.fn() },
   dlqMessages: { inc: jest.fn() },
+  notificationsCreatedByEvent: { inc: jest.fn() },
+  outboxDead: { inc: jest.fn() },
   setCircuitBreakerState: jest.fn(),
 });
 
@@ -129,6 +131,7 @@ const createTestContext = ({
     eventPublisher,
     clock,
     logger,
+    metrics,
     batchSize: 20,
     leaseMs: 30000,
     retryDelaysMs: [5000, 30000, 120000],
