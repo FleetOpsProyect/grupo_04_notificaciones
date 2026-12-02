@@ -122,6 +122,28 @@ Variables relevantes:
 | `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
 | `RECIPIENT_*`                      | Correos de los roles fijos; **fallback** cuando `notification_recipients` no existe o está inactivo |
 
+### Simulación local
+
+`npm run simulate:local` ejecuta una simulación end-to-end sin productores reales. El orquestador levanta LocalStack (SQS/SNS) y el Firestore Emulator si no están corriendo, crea los recursos y siembra el directorio de destinatarios con datos ficticios (`@example.invalid`), inicia el servicio en el puerto `3100` con `EMAIL_PROVIDER=console`, publica los escenarios v8, verifica los resultados y detiene el servicio al finalizar. Solo se detienen LocalStack y el emulador si el propio orquestador los levantó.
+
+Prerrequisitos:
+
+- Node.js `>=24.22.1` y npm.
+- Docker para LocalStack (`docker-compose.localstack.yml`).
+- Java para el Firestore Emulator (la primera ejecución descarga `firebase-tools`).
+
+Comandos:
+
+```bash
+npm ci
+npm run simulate:local          # levanta infraestructura, simula y limpia
+npm run simulate:local -- --keep # deja LocalStack y Firestore Emulator en ejecución
+```
+
+Resultados esperados: `11` notificaciones `SENT` (2 de incidente grave, 1 de incidente leve, 1 de asignación, 2 de documento de conductor por vencer, 1 de documento de vehículo vencido, 2 de mantenimiento y 2 de combustible), `11` eventos de outbox `notification_created_event` en `PUBLISHED`, `+2` en `critical_alerts_pending` y `2` mensajes en la DLQ (`INVALID_ENVELOPE` e `INVALID_EVENT_DATA`). El propio orquestador falla con código distinto de cero si alguna verificación no se cumple.
+
+Limpieza: el servicio se detiene siempre; use `--keep` si necesita inspeccionar las colas o el emulador después de la corrida. La simulación nunca usa el proyecto real de Firebase ni credenciales reales.
+
 ### Destinatarios dinámicos
 
 Los correos de los roles fijos (Administrador, Técnico, Gerencia) se resuelven en la colección
