@@ -120,6 +120,9 @@ Variables relevantes:
 | `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000`                                              |
 | `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto                                                       |
 | `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
+| `OUTBOX_MAX_ATTEMPTS`              | Intentos máximos de publicación del Outbox; al agotarlos el evento pasa a `DEAD`, `4` por defecto   |
+| `METRICS_REFRESH_INTERVAL_MS`      | Refresco de los gauges de cola/DLQ/outbox, `15000` por defecto                                      |
+| `METRICS_QUERY_TIMEOUT_MS`         | Timeout de cada consulta de métricas, `2000` por defecto                                            |
 | `RECIPIENT_*`                      | Correos de los roles fijos; **fallback** cuando `notification_recipients` no existe o está inactivo |
 
 ### Simulación local
@@ -240,8 +243,16 @@ test/
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
 - `notification_recipients` y `driver_contacts` se administran por consola de Firestore (sin endpoint
-  administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad y las reglas de
-  Firestore quedan como tarea operativa.
+  administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad. Las reglas de
+  Firestore (`firestore.rules`) bloquean el acceso de clientes a ambas colecciones y no restringen el
+  Admin SDK ni la consola; están aplicadas en el emulador y su despliegue al proyecto real es un paso
+  manual del equipo, igual que la carga de los 3 roles (`scripts/firestore-seed-directory.js`).
+- El Outbox limita las publicaciones fallidas con `OUTBOX_MAX_ATTEMPTS` (4 por defecto) y persiste un
+  estado terminal `DEAD` (dead letter lógico en Firestore, sin cola física nueva); el registro se
+  conserva para auditoría.
+- `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
+  y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
+  no expone la antigüedad del mensaje más antiguo.
 - El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
   respuestas y no viaja en los eventos propios ni en la outbox.
 - Los contratos de varios eventos siguen pendientes. Los handlers toleran campos opcionales y los
@@ -332,9 +343,9 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Índice documental: `docs/README.md`
 - Estado actual: `docs/estado/estado-actual.md`
 - Backlog: `docs/estado/backlog.md`
-- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.4.md`
-- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.4.docx` (con `das_v14.txt` y `G04_DAS_Notificaciones_V1.4.pdf` como derivados)
-- Product Backlog vigente: `docs/fuentes/G04_20261126_ProductBacklog_FleetOps_Notificaciones_V1.6.xlsx`
+- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.5.md`
+- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados)
+- Product Backlog vigente: `docs/fuentes/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7.xlsx`
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`
