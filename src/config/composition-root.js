@@ -1,5 +1,6 @@
 const { createLogger } = require('../observability/logger');
 const { createMetrics } = require('../observability/metrics');
+const { createMetricsRefresher } = require('../observability/metrics-refresher');
 const { createReadiness } = require('../observability/readiness');
 const { createFirestoreClient } = require('../adapters/out/firestore/firestore.client');
 const { createFirestoreUnitOfWork } = require('../adapters/out/firestore/firestore.unit-of-work');
@@ -207,9 +208,11 @@ const createContainer = (config) => {
     eventPublisher,
     clock,
     logger,
+    metrics,
     batchSize: config.outbox.batchSize,
     leaseMs: config.outbox.leaseMs,
     retryDelaysMs: config.outbox.retryDelaysMs,
+    maxAttempts: config.outbox.maxAttempts,
     source: config.serviceName,
   });
 
@@ -232,6 +235,17 @@ const createContainer = (config) => {
     },
     emailProviderName: config.email.provider,
     timeoutMs: config.health.readinessTimeoutMs,
+  });
+
+  const metricsRefresher = createMetricsRefresher({
+    sqsClient,
+    queueUrl: config.sqs.queueUrl,
+    dlqUrl: config.sqs.dlqUrl,
+    outboxRepository: outboxEventRepository,
+    metrics,
+    logger,
+    intervalMs: config.metrics.refreshIntervalMs,
+    timeoutMs: config.metrics.queryTimeoutMs,
   });
 
   const app = createApp({
@@ -282,6 +296,7 @@ const createContainer = (config) => {
     app,
     scheduler,
     outboxScheduler,
+    metricsRefresher,
     async start() {
       if (started) {
         return;
@@ -294,6 +309,7 @@ const createContainer = (config) => {
       if (eventPublisher) {
         outboxScheduler.start();
       }
+      metricsRefresher.start();
       await sqsConsumer.start();
       logger.info(
         {
@@ -314,6 +330,7 @@ const createContainer = (config) => {
         if (sqsConsumer) {
           closers.push(() => sqsConsumer.stop());
         }
+        closers.push(() => metricsRefresher.stop());
         closers.push(() => sqsClient.destroy());
         closers.push(() => snsClient.destroy());
         closers.push(() => firestore.close());

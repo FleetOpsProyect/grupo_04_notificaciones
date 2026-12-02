@@ -14,6 +14,9 @@ const {
   createProcessedEventFirestoreRepository,
 } = require('../../src/adapters/out/firestore/processed-event.firestore.repository');
 const {
+  createOutboxEventFirestoreRepository,
+} = require('../../src/adapters/out/firestore/outbox-event.firestore.repository');
+const {
   createProcessDomainEventUseCase,
 } = require('../../src/application/use-cases/process-domain-event.use-case');
 const {
@@ -43,8 +46,10 @@ const silentLogger = {
 const noopMetrics = {
   eventsProcessed: { inc() {} },
   notificationsCreated: { inc() {} },
+  notificationsCreatedByEvent: { inc() {} },
   deliveryTotal: { inc() {} },
   dlqMessages: { inc() {} },
+  outboxDead: { inc() {} },
   setCircuitBreakerState() {},
 };
 
@@ -56,11 +61,13 @@ const createFirestoreIntegrationContext = () => {
     alerts: createAlertFirestoreRepository(db),
     notifications: createNotificationFirestoreRepository(db),
     processedEvents: createProcessedEventFirestoreRepository(db),
+    outboxEvents: createOutboxEventFirestoreRepository(db),
   };
   const created = {
     alerts: new Set(),
     notifications: new Set(),
     processedEvents: new Set(),
+    outboxEvents: new Set(),
   };
   const clock = { now: () => new Date() };
   const registry = createEventHandlerRegistry();
@@ -76,6 +83,7 @@ const createFirestoreIntegrationContext = () => {
   const trackAlert = (id) => created.alerts.add(id);
   const trackNotification = (id) => created.notifications.add(id);
   const trackProcessedEvent = (id) => created.processedEvents.add(id);
+  const trackOutboxEvent = (id) => created.outboxEvents.add(id);
 
   const processDomainEvent = async (envelope, context = {}) => {
     const result = await processDomainEventUseCase(envelope, context);
@@ -87,6 +95,13 @@ const createFirestoreIntegrationContext = () => {
     }
     if (result.event_id) {
       trackProcessedEvent(result.event_id);
+      const outboxSnapshot = await db
+        .collection('outbox_events')
+        .where('data.source_event_id', '==', result.event_id)
+        .get();
+      for (const document of outboxSnapshot.docs) {
+        trackOutboxEvent(document.id);
+      }
     }
     return result;
   };
@@ -162,6 +177,25 @@ const createFirestoreIntegrationContext = () => {
     ...overrides,
   });
 
+  const createOutboxRecord = (overrides = {}) => {
+    const eventId = randomUUID();
+    trackOutboxEvent(eventId);
+    return {
+      event_id: eventId,
+      event_type: 'notification_created_event',
+      data: { notification_id: randomUUID() },
+      notification_id: randomUUID(),
+      status: 'PENDING',
+      publish_attempts: 0,
+      next_attempt_at: new Date(Date.now() - 1000),
+      created_at: new Date(),
+      published_at: null,
+      dead_at: null,
+      correlation_id: null,
+      ...overrides,
+    };
+  };
+
   const deleteDocuments = async (collectionName, ids) => {
     const values = [...ids];
     for (let index = 0; index < values.length; index += 400) {
@@ -178,6 +212,7 @@ const createFirestoreIntegrationContext = () => {
     await deleteDocuments('alerts', created.alerts);
     await deleteDocuments('notifications', created.notifications);
     await deleteDocuments('processed_events', created.processedEvents);
+    await deleteDocuments('outbox_events', created.outboxEvents);
   };
 
   return {
@@ -191,10 +226,12 @@ const createFirestoreIntegrationContext = () => {
     acknowledgeAlert,
     createAlert,
     createNotification,
+    createOutboxRecord,
     makeIncidentEnvelope,
     trackAlert,
     trackNotification,
     trackProcessedEvent,
+    trackOutboxEvent,
     cleanup,
   };
 };

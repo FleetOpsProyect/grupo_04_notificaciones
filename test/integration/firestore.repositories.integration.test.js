@@ -395,20 +395,38 @@ describeFirestore('repositorios Firestore contra proyecto real', () => {
     expect(fallback.summary.by_severity.WARNING).toBe(1);
   });
 
-  test('cuenta alertas críticas pendientes y devuelve vacío para documentos inexistentes', async () => {
-    const before = await context.repositories.alerts.countCriticalPending();
-    const alert = context.createAlert({
-      severity: Severity.CRITICAL,
-      acknowledgement_status: AcknowledgementStatus.PENDING,
-    });
-    await context.repositories.alerts.create(alert);
+  test('cuenta el outbox por estado y marca DEAD conservando el registro', async () => {
+    const pendingBefore = await context.repositories.outboxEvents.countByStatus('PENDING');
+    const first = context.createOutboxRecord();
+    const second = context.createOutboxRecord();
+    await context.repositories.outboxEvents.create(first);
+    await context.repositories.outboxEvents.create(second);
 
-    expect(await context.repositories.alerts.countCriticalPending()).toBeGreaterThanOrEqual(
-      before + 1,
+    expect(await context.repositories.outboxEvents.countByStatus('PENDING')).toBe(
+      pendingBefore + 2,
     );
-    expect(await context.repositories.alerts.findById(randomUUID())).toBeNull();
-    expect(await context.repositories.notifications.findById(randomUUID())).toBeNull();
-    expect(await context.repositories.notifications.findByAlertId(randomUUID())).toEqual([]);
-    expect(await context.repositories.notifications.countAll()).toBeGreaterThanOrEqual(0);
+
+    const deadAt = new Date();
+    await context.repositories.outboxEvents.markDead(first.event_id, deadAt);
+
+    const stored = await context.repositories.outboxEvents.findById(first.event_id);
+    expect(stored).toMatchObject({
+      event_id: first.event_id,
+      status: 'DEAD',
+      publish_attempts: 0,
+      next_attempt_at: null,
+    });
+    expect(stored.dead_at).toBeInstanceOf(Date);
+    expect(stored.dead_at.getTime()).toBe(deadAt.getTime());
+    expect(await context.repositories.outboxEvents.countByStatus('PENDING')).toBe(
+      pendingBefore + 1,
+    );
+
+    const claimed = await context.repositories.outboxEvents.claimBatch(
+      new Date(deadAt.getTime() + 60 * 60 * 1000),
+      100,
+      1000,
+    );
+    expect(claimed.some((record) => record.event_id === first.event_id)).toBe(false);
   });
 });

@@ -140,6 +140,78 @@ describe('PublishOutboxEvents', () => {
 
     expect(result).toEqual({ claimed: 0, published: 0, failed: 0, skipped: true });
   });
+
+  test('marca DEAD tras agotar los intentos, conserva el registro y no lo reclama', async () => {
+    const start = new Date('2026-10-22T15:00:00.000Z');
+    let currentTime = start;
+    const clock = { now: () => new Date(currentTime.getTime()) };
+    const context = createTestContext({ clock });
+    await context.useCases.createManualNotification({
+      type: 'GENERAL',
+      severity: 'INFO',
+      recipient_role: 'MANAGEMENT',
+      message: 'Mensaje',
+      correlation_id: 'corr',
+    });
+    context.eventPublisher.publish.mockRejectedValue(new Error('SNS caído'));
+
+    let result;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      result = await context.useCases.publishOutboxEvents({ limit: 10 });
+      expect(result.failed).toBe(1);
+      currentTime = new Date(currentTime.getTime() + 10 * 60 * 1000);
+    }
+
+    expect(result.claimed).toBe(1);
+    expect(context.eventPublisher.publish).toHaveBeenCalledTimes(4);
+    expect(context.metrics.outboxDead.inc).toHaveBeenCalledTimes(1);
+    expect(context.metrics.outboxDead.inc).toHaveBeenCalledWith({
+      event_type: 'notification_created_event',
+    });
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_id: expect.any(String),
+        event_type: 'notification_created_event',
+        publish_attempts: 4,
+      }),
+      expect.stringContaining('DEAD'),
+    );
+
+    const record = outboxOf(context, 'notification_created_event')[0];
+    expect(record.status).toBe('DEAD');
+    expect(record.publish_attempts).toBe(4);
+    expect(record.dead_at).toBeInstanceOf(Date);
+    expect(record.next_attempt_at).toBeNull();
+    expect(context.state.outboxEvents.has(record.event_id)).toBe(true);
+
+    const afterDead = await context.useCases.publishOutboxEvents({ limit: 10 });
+    expect(afterDead.claimed).toBe(0);
+    expect(context.eventPublisher.publish).toHaveBeenCalledTimes(4);
+  });
+
+  test('reprograma mientras no alcance el máximo de intentos', async () => {
+    const start = new Date('2026-10-22T15:00:00.000Z');
+    let currentTime = start;
+    const clock = { now: () => new Date(currentTime.getTime()) };
+    const context = createTestContext({ clock });
+    await context.useCases.createManualNotification({
+      type: 'GENERAL',
+      severity: 'INFO',
+      recipient_role: 'MANAGEMENT',
+      message: 'Mensaje',
+      correlation_id: 'corr',
+    });
+    context.eventPublisher.publish.mockRejectedValueOnce(new Error('Falla transitoria'));
+
+    await context.useCases.publishOutboxEvents({ limit: 10 });
+
+    const record = outboxOf(context, 'notification_created_event')[0];
+    expect(record.status).toBe('PENDING');
+    expect(record.publish_attempts).toBe(1);
+    expect(record.dead_at).toBeNull();
+    expect(record.next_attempt_at.getTime()).toBeGreaterThan(currentTime.getTime());
+    expect(context.metrics.outboxDead.inc).not.toHaveBeenCalled();
+  });
 });
 
 describe('SnsEventPublisher', () => {

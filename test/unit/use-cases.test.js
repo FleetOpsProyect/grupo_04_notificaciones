@@ -74,6 +74,26 @@ describe('ProcessDomainEvent', () => {
     });
   });
 
+  test('cuenta una notificación creada por evento y no suma en duplicados ni ignorados', async () => {
+    const context = createTestContext();
+    await context.useCases.processDomainEvent(eventEnvelope());
+    expect(context.metrics.notificationsCreatedByEvent.inc).toHaveBeenCalledTimes(2);
+    expect(context.metrics.notificationsCreatedByEvent.inc).toHaveBeenNthCalledWith(1, {
+      event_type: 'severe_incident_reported_event',
+    });
+
+    await context.useCases.processDomainEvent(eventEnvelope());
+    expect(context.metrics.notificationsCreatedByEvent.inc).toHaveBeenCalledTimes(2);
+
+    await context.useCases.processDomainEvent(
+      eventEnvelope({
+        event_id: '44444444-4444-4444-8444-444444444444',
+        event_type: 'assignment_created_event',
+      }),
+    );
+    expect(context.metrics.notificationsCreatedByEvent.inc).toHaveBeenCalledTimes(2);
+  });
+
   test('revierte la transacción si los datos del evento son inválidos', async () => {
     const context = createTestContext();
     const envelope = eventEnvelope({ data: { vehicle_id: 'VEH-1' } });

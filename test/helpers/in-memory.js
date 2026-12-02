@@ -223,6 +223,20 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
         state.outboxEvents.set(eventId, { ...record, next_attempt_at: nextAttemptAt });
       }
     },
+    async markDead(eventId, deadAt) {
+      const record = state.outboxEvents.get(eventId);
+      if (record) {
+        state.outboxEvents.set(eventId, {
+          ...record,
+          status: 'DEAD',
+          dead_at: deadAt,
+          next_attempt_at: null,
+        });
+      }
+    },
+    async countByStatus(status) {
+      return [...state.outboxEvents.values()].filter((record) => record.status === status).length;
+    },
   };
 
   const notificationRecipients = {
