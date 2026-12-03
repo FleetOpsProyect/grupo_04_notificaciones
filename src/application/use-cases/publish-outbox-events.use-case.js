@@ -38,8 +38,6 @@ const createPublishOutboxEventsUseCase = ({
 
       try {
         await eventPublisher.publish(envelope, {
-          groupId: record.notification_id,
-          deduplicationId: record.event_id,
           messageAttributes: {
             event_type: record.event_type,
           },

@@ -31,12 +31,6 @@ const createSqsDeadLetterPublisher = ({ sqsClient, dlqUrl, clock }) => ({
     }
 
     const receiveCount = context.receive_count ?? 1;
-    const groupId =
-      originalMessage?.Attributes?.MessageGroupId ??
-      context.event_id ??
-      originalMessage?.MessageId ??
-      'dlq';
-    const deduplicationId = `${originalMessage?.MessageId ?? context.event_id ?? 'dlq'}-${receiveCount}-${reason ?? 'UNKNOWN'}`;
 
     const body =
       originalMessage?.Body ??
@@ -60,8 +54,6 @@ const createSqsDeadLetterPublisher = ({ sqsClient, dlqUrl, clock }) => ({
       new SendMessageCommand({
         QueueUrl: dlqUrl,
         MessageBody: body,
-        MessageGroupId: String(groupId),
-        MessageDeduplicationId: deduplicationId,
         MessageAttributes: messageAttributes,
       }),
     );

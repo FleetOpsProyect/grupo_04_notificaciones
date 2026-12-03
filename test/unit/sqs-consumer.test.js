@@ -15,7 +15,7 @@ const buildMessage = (overrides = {}) => ({
   MessageId: 'msg-1',
   ReceiptHandle: 'rh-1',
   Body: JSON.stringify(validEnvelope),
-  Attributes: { ApproximateReceiveCount: '1', MessageGroupId: 'group-1' },
+  Attributes: { ApproximateReceiveCount: '1' },
   MessageAttributes: {
     event_type: { DataType: 'String', StringValue: validEnvelope.event_type },
   },
@@ -35,7 +35,7 @@ const buildHarness = ({
   const handler = createMessageHandler({
     sqsClient,
     sqsConfig: { consumerRetryDelaysMs: [2000, 10000, 30000], maxReceiveCount: 4 },
-    queueUrl: 'http://localhost/queue.fifo',
+    queueUrl: 'http://localhost/queue',
     processDomainEvent: processDomainEvent ?? jest.fn().mockResolvedValue({ status: 'processed' }),
     deadLetterPublisher,
     logger,
@@ -43,7 +43,7 @@ const buildHarness = ({
     sourceAllowlist,
   });
   const message = buildMessage({
-    Attributes: { ApproximateReceiveCount: String(receiveCount), MessageGroupId: 'group-1' },
+    Attributes: { ApproximateReceiveCount: String(receiveCount) },
     ...overrides,
   });
   return { handler, message, sqsClient, deadLetterPublisher, logger, metrics };

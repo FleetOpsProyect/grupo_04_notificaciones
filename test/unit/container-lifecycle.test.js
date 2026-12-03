@@ -50,7 +50,7 @@ const { createSqsEventConsumer } = require('../../src/adapters/in/sqs/sqs-event.
 const buildConfig = (overrides = {}) => ({
   ...baseConfig,
   logLevel: 'silent',
-  sqs: { ...baseConfig.sqs, queueUrl: 'http://localhost/queue.fifo', dlqUrl: null },
+  sqs: { ...baseConfig.sqs, queueUrl: 'http://localhost/queue', dlqUrl: null },
   sns: { notificationTopicArn: null },
   dispatch: { ...baseConfig.dispatch, intervalMs: 60000 },
   enableSwagger: false,

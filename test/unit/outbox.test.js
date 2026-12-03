@@ -106,8 +106,8 @@ describe('PublishOutboxEvents', () => {
       source: 'notification',
     });
     expect(envelope.data.notification_id).toBeDefined();
-    expect(options.groupId).toBe(envelope.data.notification_id);
-    expect(options.deduplicationId).toBe(envelope.event_id);
+    expect(options).not.toHaveProperty('groupId');
+    expect(options).not.toHaveProperty('deduplicationId');
     expect(options.messageAttributes).toEqual({ event_type: 'notification_created_event' });
     expect(
       outboxOf(context, 'notification_created_event').every((r) => r.status === 'PUBLISHED'),
@@ -215,11 +215,11 @@ describe('PublishOutboxEvents', () => {
 });
 
 describe('SnsEventPublisher', () => {
-  test('incluye grupo, deduplicación y atributos para SNS FIFO', async () => {
+  test('publica en un topic estándar e ignora groupId/deduplicationId', async () => {
     const send = jest.fn().mockResolvedValue({});
     const publisher = createSnsEventPublisher({
       snsClient: { send },
-      topicArn: 'arn:aws:sns:us-east-1:000000000000:fleetops_notification_events.fifo',
+      topicArn: 'arn:aws:sns:us-east-1:000000000000:fleetops_notification_events',
     });
 
     await publisher.publish(
@@ -232,9 +232,9 @@ describe('SnsEventPublisher', () => {
     );
 
     const input = send.mock.calls[0][0].input;
-    expect(input.TopicArn).toContain('fleetops_notification_events.fifo');
-    expect(input.MessageGroupId).toBe('notification-1');
-    expect(input.MessageDeduplicationId).toBe('evt-1');
+    expect(input.TopicArn).toBe('arn:aws:sns:us-east-1:000000000000:fleetops_notification_events');
+    expect(input).not.toHaveProperty('MessageGroupId');
+    expect(input).not.toHaveProperty('MessageDeduplicationId');
     expect(input.MessageAttributes.event_type).toEqual({
       DataType: 'String',
       StringValue: 'notification_created_event',

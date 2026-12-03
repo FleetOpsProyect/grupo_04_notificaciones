@@ -95,7 +95,7 @@ describeFirestore('repositorios Firestore contra proyecto real', () => {
       event_type: 'severe_incident_reported_event',
       source: 'incident-service',
       message_id: 'msg-1',
-      queue_url: 'http://localhost/queue.fifo',
+      queue_url: 'http://localhost/queue',
       occurred_at: new Date('2026-10-25T12:00:00.000Z'),
       processed_at: new Date('2026-10-25T12:00:01.000Z'),
       expires_at: new Date('2026-11-24T12:00:01.000Z'),
@@ -109,14 +109,14 @@ describeFirestore('repositorios Firestore contra proyecto real', () => {
     const envelope = context.makeIncidentEnvelope();
 
     const first = await context.processDomainEvent(envelope, {
-      queue_url: 'http://localhost/queue.fifo',
+      queue_url: 'http://localhost/queue',
       message_id: 'msg-1',
     });
     expect(first.status).toBe('processed');
     expect(first.notification_ids).toHaveLength(2);
 
     const second = await context.processDomainEvent(envelope, {
-      queue_url: 'http://localhost/queue.fifo',
+      queue_url: 'http://localhost/queue',
       message_id: 'msg-2',
     });
     expect(second.status).toBe('duplicate');

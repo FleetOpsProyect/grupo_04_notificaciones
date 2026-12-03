@@ -37,17 +37,12 @@ if (!selected) {
     });
 
     const body = selected.raw ?? JSON.stringify(selected.envelope);
-    const groupId = getArg('group-id') ?? selected.envelope?.event_id ?? `invalid-${Date.now()}`;
-    const dedupId =
-      getArg('dedup-id') ?? selected.envelope?.event_id ?? `invalid-${Date.now()}-${Math.random()}`;
 
     try {
       const response = await sqsClient.send(
         new SendMessageCommand({
           QueueUrl: config.sqs.queueUrl,
           MessageBody: body,
-          MessageGroupId: groupId,
-          MessageDeduplicationId: dedupId,
           MessageAttributes: {
             event_type: {
               DataType: 'String',
@@ -69,8 +64,6 @@ if (!selected) {
             message_id: response.MessageId ?? null,
             event_id: selected.envelope?.event_id ?? null,
             correlation_id: selected.envelope?.correlation_id ?? null,
-            group_id: groupId,
-            dedup_id: dedupId,
           },
           null,
           2,
