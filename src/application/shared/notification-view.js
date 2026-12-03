@@ -7,6 +7,7 @@ const toNotificationView = (notification, recipientEmail = null) => ({
   type: notification.type,
   severity: notification.severity,
   recipient_role: notification.recipient_role,
+  recipient_user_id: notification.recipient_user_id ?? null,
   recipient_email: maskEmail(recipientEmail ?? notification.recipient_email),
   subject: notification.subject,
   message: notification.message,

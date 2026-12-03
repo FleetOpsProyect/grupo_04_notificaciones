@@ -2,6 +2,7 @@ const {
   ACKNOWLEDGEMENT_STATUS_VALUES,
   DELIVERY_STATUS_VALUES,
   DeliveryStatus,
+  DriverContactSource,
   SEVERITY_VALUES,
 } = require('../../src/domain/enums');
 
@@ -10,6 +11,8 @@ const createInMemoryState = () => ({
   notifications: new Map(),
   processedEvents: new Map(),
   outboxEvents: new Map(),
+  notificationRecipients: new Map(),
+  driverContacts: new Map(),
 });
 
 const createInMemoryRepositories = (state = createInMemoryState()) => {
@@ -220,9 +223,70 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
         state.outboxEvents.set(eventId, { ...record, next_attempt_at: nextAttemptAt });
       }
     },
+    async markDead(eventId, deadAt) {
+      const record = state.outboxEvents.get(eventId);
+      if (record) {
+        state.outboxEvents.set(eventId, {
+          ...record,
+          status: 'DEAD',
+          dead_at: deadAt,
+          next_attempt_at: null,
+        });
+      }
+    },
+    async countByStatus(status) {
+      return [...state.outboxEvents.values()].filter((record) => record.status === status).length;
+    },
   };
 
-  return { alerts, notifications, processedEvents, outboxEvents };
+  const notificationRecipients = {
+    async findByRole(role) {
+      return state.notificationRecipients.get(role) ?? null;
+    },
+    async save(recipient) {
+      state.notificationRecipients.set(recipient.role, recipient);
+    },
+  };
+
+  const driverContacts = {
+    async findById(driverId) {
+      return state.driverContacts.get(driverId) ?? null;
+    },
+    async upsertFromEvent({
+      driver_id: driverId,
+      email,
+      event_type: eventType,
+      updated_at,
+      updated_by,
+    }) {
+      if (!driverId || !email) {
+        return null;
+      }
+      const current = state.driverContacts.get(driverId) ?? null;
+      if (current && current.source === DriverContactSource.ADMIN) {
+        return current;
+      }
+      const updated = {
+        driver_id: driverId,
+        email,
+        active: current?.active ?? true,
+        source: DriverContactSource.EVENT,
+        updated_at,
+        updated_by: updated_by ?? eventType ?? null,
+      };
+      state.driverContacts.set(driverId, updated);
+      return updated;
+    },
+  };
+
+  return {
+    alerts,
+    notifications,
+    processedEvents,
+    outboxEvents,
+    notificationRecipients,
+    driverContacts,
+  };
 };
 
 const createInMemoryUnitOfWork = (state = createInMemoryState()) => {

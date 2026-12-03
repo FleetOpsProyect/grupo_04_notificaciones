@@ -1,23 +1,27 @@
 const { z } = require('zod');
-const { Type, Severity, RecipientRole } = require('../../domain/enums');
+const { Type, Severity } = require('../../domain/enums');
 const { createNotificationPlan } = require('../shared/notification-plan');
 const { buildDocumentExpiredTemplate } = require('../templates/document-expired.template');
+const { buildDocumentNotifications } = require('./document-notifications');
 const { parseEventData } = require('./event-data');
 const {
   identifier,
   optionalIdentifier,
-  optionalShortText,
-  optionalIsoDate,
+  shortText,
+  isoDateStrict,
+  optionalEmailText,
 } = require('./event-fields');
 
 const eventType = 'document_expired_event';
 const documentExpiredSchema = z
   .object({
     document_id: identifier,
-    document_type: optionalShortText,
-    owner_type: optionalShortText,
-    owner_id: optionalIdentifier,
-    expiration_date: optionalIsoDate('expiration_date debe ser ISO 8601'),
+    document_type: shortText,
+    owner_type: shortText,
+    owner_id: identifier,
+    driver_id: optionalIdentifier,
+    driver_email: optionalEmailText,
+    expiration_date: isoDateStrict('expiration_date debe ser ISO 8601'),
   })
   .passthrough();
 
@@ -30,6 +34,13 @@ const buildPlan = (envelope) => {
     ownerId: data.owner_id,
     expirationDate: data.expiration_date,
   });
+  const { notifications, recipientContacts, warnings } = buildDocumentNotifications({
+    template,
+    documentId: data.document_id,
+    data,
+    eventType,
+  });
+
   return createNotificationPlan({
     alert: {
       source_event_type: eventType,
@@ -38,15 +49,9 @@ const buildPlan = (envelope) => {
       severity: Severity.CRITICAL,
       reference_id: data.document_id,
     },
-    notifications: [
-      {
-        recipient_role: RecipientRole.FLEET_ADMINISTRATOR,
-        recipient_email: null,
-        subject: template.subject,
-        message: template.message,
-        reference_id: data.document_id,
-      },
-    ],
+    notifications,
+    recipientContacts,
+    warnings,
   });
 };
 

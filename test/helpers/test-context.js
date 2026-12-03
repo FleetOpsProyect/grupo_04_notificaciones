@@ -27,8 +27,8 @@ const {
   createPublishOutboxEventsUseCase,
 } = require('../../src/application/use-cases/publish-outbox-events.use-case');
 const {
-  createEnvRecipientDirectory,
-} = require('../../src/adapters/out/config/env-recipient.directory');
+  createFirestoreRecipientDirectory,
+} = require('../../src/adapters/out/firestore/firestore-recipient.directory');
 
 const FIXED_NOW = new Date('2026-10-22T15:00:00.000Z');
 
@@ -48,6 +48,8 @@ const createTestMetrics = () => ({
   deliveryTotal: { inc: jest.fn() },
   eventsProcessed: { inc: jest.fn() },
   dlqMessages: { inc: jest.fn() },
+  notificationsCreatedByEvent: { inc: jest.fn() },
+  outboxDead: { inc: jest.fn() },
   setCircuitBreakerState: jest.fn(),
 });
 
@@ -70,12 +72,21 @@ const createTestContext = ({
     return `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`;
   };
   const registry = createEventHandlerRegistry();
-  const recipientDirectory = createEnvRecipientDirectory({ recipients });
   const repositories = unitOfWork.repositories;
+  const recipientDirectory = createFirestoreRecipientDirectory({
+    notificationRecipientRepository: repositories.notificationRecipients,
+    driverContactRepository: repositories.driverContacts,
+    fallbackRecipients: recipients,
+    clock,
+    logger,
+    ttlMs: 0,
+  });
 
   const processDomainEvent = createProcessDomainEventUseCase({
     unitOfWork,
     registry,
+    recipientDirectory,
+    driverContactRepository: repositories.driverContacts,
     clock,
     metrics,
     logger,
@@ -83,6 +94,7 @@ const createTestContext = ({
   });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
+    recipientDirectory,
     clock,
     metrics,
     idGenerator,
@@ -119,6 +131,7 @@ const createTestContext = ({
     eventPublisher,
     clock,
     logger,
+    metrics,
     batchSize: 20,
     leaseMs: 30000,
     retryDelaysMs: [5000, 30000, 120000],

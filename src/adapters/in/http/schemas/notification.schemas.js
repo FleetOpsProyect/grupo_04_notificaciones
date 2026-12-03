@@ -11,7 +11,9 @@ const { isIsoDateTime } = require('../../../../application/shared/time');
 const manualNotificationSchema = z.object({
   type: z.enum(TYPE_VALUES),
   severity: z.enum(SEVERITY_VALUES),
-  recipient_role: z.enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT']),
+  recipient_role: z.enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT', 'DRIVER']),
+  recipient_user_id: z.string().trim().min(1).max(128).optional(),
+  recipient_email: z.string().trim().min(1).max(254).optional(),
   message: z.string().trim().min(1).max(500),
   reference_id: z
     .string()
@@ -35,7 +37,7 @@ const MAX_LIST_OFFSET = 10000;
 const listQuerySchema = z
   .object({
     recipient_role: z
-      .enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT', 'EMPLOYEE'])
+      .enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT', 'EMPLOYEE', 'DRIVER'])
       .optional(),
     type: z.enum(TYPE_VALUES).optional(),
     severity: z.enum(SEVERITY_VALUES).optional(),

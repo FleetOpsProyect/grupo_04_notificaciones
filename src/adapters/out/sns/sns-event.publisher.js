@@ -18,10 +18,6 @@ const createSnsEventPublisher = ({ snsClient, topicArn }) => ({
     const command = new PublishCommand({
       TopicArn: topicArn,
       Message: message,
-      ...(options.groupId ? { MessageGroupId: String(options.groupId) } : {}),
-      ...(options.deduplicationId
-        ? { MessageDeduplicationId: String(options.deduplicationId) }
-        : {}),
       MessageAttributes: toMessageAttributes(options.messageAttributes),
     });
 

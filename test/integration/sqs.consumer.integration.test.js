@@ -14,6 +14,7 @@ const { createSqsEventConsumer } = require('../../src/adapters/in/sqs/sqs-event.
 const {
   createSqsDeadLetterPublisher,
 } = require('../../src/adapters/out/sqs/sqs-dead-letter.publisher');
+const { createMetricsRefresher } = require('../../src/observability/metrics-refresher');
 const { InvalidDataError, ServiceUnavailableError } = require('../../src/domain/errors');
 const { createSilentLogger, eventEnvelope } = require('../helpers/test-context');
 
@@ -28,8 +29,8 @@ const credentials = { accessKeyId: 'test', secretAccessKey: 'test' };
 const sqsClient = new SQSClient({ region, endpoint, credentials });
 
 const runId = `${Date.now()}-${process.pid}`;
-const queueName = `it_notifications_${runId}.fifo`;
-const dlqName = `it_notifications_dlq_${runId}.fifo`;
+const queueName = `it_notifications_${runId}`;
+const dlqName = `it_notifications_dlq_${runId}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -75,7 +76,6 @@ describeSqs('consumidor SQS contra LocalStack', () => {
       await sqsClient.send(
         new CreateQueueCommand({
           QueueName: dlqName,
-          Attributes: { FifoQueue: 'true', ContentBasedDeduplication: 'true' },
         }),
       )
     ).QueueUrl;
@@ -86,8 +86,6 @@ describeSqs('consumidor SQS contra LocalStack', () => {
         new CreateQueueCommand({
           QueueName: queueName,
           Attributes: {
-            FifoQueue: 'true',
-            ContentBasedDeduplication: 'true',
             VisibilityTimeout: '2',
           },
         }),
@@ -149,14 +147,12 @@ describeSqs('consumidor SQS contra LocalStack', () => {
     await consumer.start();
   };
 
-  const publish = async (body, { dedupId } = {}) => {
+  const publish = async (body) => {
     const envelope = typeof body === 'string' ? null : body;
     await sqsClient.send(
       new SendMessageCommand({
         QueueUrl: queueUrl,
         MessageBody: typeof body === 'string' ? body : JSON.stringify(body),
-        MessageGroupId: envelope?.event_id ?? `invalid-${randomUUID()}`,
-        MessageDeduplicationId: dedupId ?? envelope?.event_id ?? randomUUID(),
         MessageAttributes: {
           event_type: {
             DataType: 'String',
@@ -248,5 +244,48 @@ describeSqs('consumidor SQS contra LocalStack', () => {
     expect(message.MessageAttributes.receive_count.StringValue).toBe('4');
     expect(processor).toHaveBeenCalledTimes(4);
     expect((await queueAttributes(queueUrl)).visible).toBe(0);
+  });
+
+  test('el refresco lee profundidades reales y aplica fallback de antigüedad a 0', async () => {
+    await publish(eventEnvelope({ event_id: randomUUID() }));
+    await sqsClient.send(
+      new SendMessageCommand({
+        QueueUrl: dlqUrl,
+        MessageBody: '{"event_id":"dlq-metrics"}',
+      }),
+    );
+    await waitFor(
+      async () => (await queueAttributes(queueUrl)).visible === 1,
+      'mensaje visible en la cola principal',
+    );
+
+    const metrics = {
+      queueDepth: { set: jest.fn() },
+      dlqDepth: { set: jest.fn() },
+      oldestMessageAge: { set: jest.fn() },
+      outboxPending: { set: jest.fn() },
+    };
+    const outboxRepository = { countByStatus: jest.fn().mockResolvedValue(3) };
+    const refresher = createMetricsRefresher({
+      sqsClient,
+      queueUrl,
+      dlqUrl,
+      outboxRepository,
+      metrics,
+      logger: createSilentLogger(),
+      intervalMs: 60000,
+      timeoutMs: 5000,
+    });
+
+    await refresher.refresh();
+
+    expect(metrics.queueDepth.set).toHaveBeenCalledWith(1);
+    expect(metrics.dlqDepth.set).toHaveBeenCalledWith(1);
+    // AWS/LocalStack no exponen ApproximateAgeOfOldestMessage en GetQueueAttributes.
+    // La antigüedad real requiere CloudWatch (externo #3); aquí se valida el fallback.
+    expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'main' }, 0);
+    expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'dlq' }, 0);
+    expect(metrics.outboxPending.set).toHaveBeenCalledWith(3);
+    expect(outboxRepository.countByStatus).toHaveBeenCalledWith('PENDING');
   });
 });

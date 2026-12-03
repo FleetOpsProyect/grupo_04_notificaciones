@@ -77,6 +77,99 @@ describe('HTTP API de notificaciones', () => {
     expect(malformed.body.codigo).toBe('MALFORMED_JSON');
   });
 
+  test('POST permite DRIVER y expone recipient_user_id en el detalle', async () => {
+    const context = createTestContext();
+    const app = buildApp(context);
+    const created = await request(app)
+      .post('/notifications')
+      .send({
+        ...manualBody,
+        recipient_role: 'DRIVER',
+        recipient_user_id: 'DRV-1',
+        recipient_email: 'conductor@example.com',
+      });
+
+    expect(created.status).toBe(201);
+    const detail = await request(app).get(`/notifications/${created.body.notification_id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      recipient_role: 'DRIVER',
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'c***@example.com',
+    });
+  });
+
+  test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED', async () => {
+    const context = createTestContext();
+    const app = buildApp(context);
+    const response = await request(app)
+      .post('/notifications')
+      .send({
+        ...manualBody,
+        recipient_role: 'DRIVER',
+        recipient_user_id: 'DRV-1',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.codigo).toBe('INVALID_DATA');
+    expect(response.body.errores).toContainEqual({
+      campo: 'recipient_email',
+      codigo: 'RECIPIENT_NOT_CONFIGURED',
+    });
+  });
+
+  test('POST rechaza recipient_email o recipient_user_id en roles distintos de DRIVER', async () => {
+    const context = createTestContext();
+    const app = buildApp(context);
+    const withEmail = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_email: 'x@example.com' });
+    expect(withEmail.status).toBe(400);
+    expect(withEmail.body.errores).toContainEqual({
+      campo: 'recipient_email',
+      codigo: 'VALUE_NOT_ALLOWED',
+    });
+
+    const withUserId = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_user_id: 'usr-1' });
+    expect(withUserId.status).toBe(400);
+    expect(withUserId.body.errores).toContainEqual({
+      campo: 'recipient_user_id',
+      codigo: 'VALUE_NOT_ALLOWED',
+    });
+  });
+
+  test('GET filtra notificaciones por DRIVER', async () => {
+    const context = createTestContext();
+    await context.useCases.createManualNotification({
+      type: 'GENERAL',
+      severity: 'INFO',
+      recipient_role: 'DRIVER',
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'conductor@example.com',
+      message: 'Mensaje para conductor',
+      correlation_id: 'corr',
+    });
+    await context.useCases.createManualNotification({
+      type: 'GENERAL',
+      severity: 'INFO',
+      recipient_role: 'MANAGEMENT',
+      message: 'Mensaje para gerencia',
+      correlation_id: 'corr',
+    });
+    const app = buildApp(context);
+
+    const listed = await request(app).get('/notifications').query({ recipient_role: 'DRIVER' });
+    expect(listed.status).toBe(200);
+    expect(listed.body.total).toBe(1);
+    expect(listed.body.content[0]).toMatchObject({
+      recipient_role: 'DRIVER',
+      recipient_user_id: 'DRV-1',
+      recipient_email: 'c***@example.com',
+    });
+  });
+
   test('GET /status devuelve conteos agregados', async () => {
     const context = createTestContext();
     await context.useCases.processDomainEvent(eventEnvelope());
@@ -130,7 +223,11 @@ describe('HTTP API de notificaciones', () => {
         event_type: 'interrupted_assignment_event',
         data: {
           assignment_id: 'ASG-1',
+          vehicle_id: 'VEH-1',
+          driver_id: 'DRV-1',
+          employee_id: 'EMP-1',
           employee_email: 'empleado@example.com',
+          incident_id: 'INC-1',
           reassignment_result: 'MANUAL_REQUIRED',
         },
       }),

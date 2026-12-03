@@ -4,6 +4,7 @@ const {
   DeliveryStatus,
   DELIVERY_STATUS_VALUES,
   ORIGIN_VALUES,
+  RECIPIENT_EMAIL_SOURCE_VALUES,
   RECIPIENT_ROLE_VALUES,
   SEVERITY_VALUES,
   TYPE_VALUES,
@@ -32,7 +33,9 @@ class Notification {
     type,
     severity,
     recipient_role,
+    recipient_user_id = null,
     recipient_email = null,
+    recipient_email_source = null,
     subject,
     message,
     reference_id = null,
@@ -61,6 +64,15 @@ class Notification {
     assertEnum('severity', severity, SEVERITY_VALUES);
     assertEnum('origin', origin, ORIGIN_VALUES);
     assertEnum('recipient_role', recipient_role, RECIPIENT_ROLE_VALUES);
+    if (recipient_email_source !== null) {
+      assertEnum('recipient_email_source', recipient_email_source, RECIPIENT_EMAIL_SOURCE_VALUES);
+    }
+    if (
+      recipient_user_id !== null &&
+      (typeof recipient_user_id !== 'string' || recipient_user_id.trim() === '')
+    ) {
+      throw new InvalidDataError('recipient_user_id debe ser texto no vacío');
+    }
     assertEnum('acknowledgement_status', acknowledgement_status, ACKNOWLEDGEMENT_STATUS_VALUES);
     assertEnum('delivery_status', delivery_status, DELIVERY_STATUS_VALUES);
     assertDate('created_at', created_at);
@@ -91,7 +103,9 @@ class Notification {
     this.type = type;
     this.severity = severity;
     this.recipient_role = recipient_role;
+    this.recipient_user_id = recipient_user_id;
     this.recipient_email = recipient_email;
+    this.recipient_email_source = recipient_email_source;
     this.subject = subject;
     this.message = message;
     this.reference_id = reference_id;

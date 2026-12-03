@@ -85,6 +85,23 @@ describe('Notification', () => {
     expect(notification.isFinal()).toBe(false);
   });
 
+  test('acepta DRIVER y guarda los campos de snapshot del destinatario', () => {
+    const notification = baseNotification({
+      recipient_role: RecipientRole.DRIVER,
+      recipient_user_id: 'drv-1',
+      recipient_email: 'conductor@example.com',
+      recipient_email_source: 'EVENT',
+    });
+    expect(notification.recipient_role).toBe(RecipientRole.DRIVER);
+    expect(notification.recipient_user_id).toBe('drv-1');
+    expect(notification.recipient_email).toBe('conductor@example.com');
+    expect(notification.recipient_email_source).toBe('EVENT');
+  });
+
+  test('rechaza un recipient_email_source desconocido', () => {
+    expect(() => baseNotification({ recipient_email_source: 'OTRO' })).toThrow(InvalidDataError);
+  });
+
   test('reclama una notificación disponible y libera la reserva', () => {
     const claimed = baseNotification().claim(NOW, 60000);
     expect(claimed.locked_until).toEqual(new Date('2026-10-22T15:01:00.000Z'));

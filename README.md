@@ -47,7 +47,7 @@ EMAIL_TIMEOUT_MS=10000
 Gmail reescribe el `From`, por lo que `EMAIL_FROM` debe ser la misma cuenta de `SMTP_USER`. El envío
 tiene límites aproximados de 500 destinatarios/día y 100 destinatarios por mensaje. Gmail SMTP **no
 ofrece idempotencia**: si el proceso cae después de enviar y antes de marcar `SENT`, un reintento puede
-duplicar el correo. Se acepta entrega al menos una vez y se documenta como limitación.
+duplicar el correo. Se acepta entrega al menos una vez y se documenta como limitación. El smoke local y en EC2 se validó el 2026-11-25.
 
 Prueba local:
 
@@ -101,40 +101,84 @@ Ejecute las suites en secuencia, no en paralelo. Si el servicio local sigue acti
 
 Variables relevantes:
 
-| Variable                           | Uso                                                    |
-| ---------------------------------- | ------------------------------------------------------ |
-| `PORT`                             | Puerto HTTP, `3000` por defecto                        |
-| `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                     |
-| `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                            |
-| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                |
-| `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto              |
-| `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada  |
-| `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`         |
-| `EMAIL_PROVIDER`                   | `console` o `smtp`                                     |
-| `SMTP_HOST` / `SMTP_PORT`          | Servidor SMTP; Gmail `smtp.gmail.com` / `587`          |
-| `SMTP_SECURE` / `SMTP_REQUIRE_TLS` | TLS; para Gmail `false` / `true`                       |
-| `SMTP_USER` / `SMTP_PASSWORD`      | Cuenta Gmail y App Password de 16 caracteres           |
-| `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`     |
-| `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`   |
-| `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto  |
-| `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000` |
-| `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto          |
-| `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto   |
-| `RECIPIENT_*`                      | Correos de destino por rol                             |
+| Variable                           | Uso                                                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `PORT`                             | Puerto HTTP, `3000` por defecto                                                                     |
+| `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                                                                  |
+| `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                                                                         |
+| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                                                             |
+| `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto                                                           |
+| `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada                                               |
+| `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`                                                      |
+| `EMAIL_PROVIDER`                   | `console` o `smtp`                                                                                  |
+| `SMTP_HOST` / `SMTP_PORT`          | Servidor SMTP; Gmail `smtp.gmail.com` / `587`                                                       |
+| `SMTP_SECURE` / `SMTP_REQUIRE_TLS` | TLS; para Gmail `false` / `true`                                                                    |
+| `SMTP_USER` / `SMTP_PASSWORD`      | Cuenta Gmail y App Password de 16 caracteres                                                        |
+| `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`                                                  |
+| `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`                                                |
+| `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto                                               |
+| `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000`                                              |
+| `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto                                                       |
+| `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
+| `OUTBOX_MAX_ATTEMPTS`              | Intentos máximos de publicación del Outbox; al agotarlos el evento pasa a `DEAD`, `4` por defecto   |
+| `METRICS_REFRESH_INTERVAL_MS`      | Refresco de los gauges de cola/DLQ/outbox, `15000` por defecto                                      |
+| `METRICS_QUERY_TIMEOUT_MS`         | Timeout de cada consulta de métricas, `2000` por defecto                                            |
+| `RECIPIENT_*`                      | Correos de los roles fijos; **fallback** cuando `notification_recipients` no existe o está inactivo |
+
+### Simulación local
+
+`npm run simulate:local` ejecuta una simulación end-to-end sin productores reales. El orquestador levanta LocalStack (SQS/SNS) y el Firestore Emulator si no están corriendo, crea los recursos y siembra el directorio de destinatarios con datos ficticios (`@example.invalid`), inicia el servicio en el puerto `3100` con `EMAIL_PROVIDER=console`, publica los escenarios v8, verifica los resultados y detiene el servicio al finalizar. Solo se detienen LocalStack y el emulador si el propio orquestador los levantó.
+
+Prerrequisitos:
+
+- Node.js `>=24.22.1` y npm.
+- Docker para LocalStack (`docker-compose.localstack.yml`).
+- Java para el Firestore Emulator (la primera ejecución descarga `firebase-tools`).
+
+Comandos:
+
+```bash
+npm ci
+npm run simulate:local          # levanta infraestructura, simula y limpia
+npm run simulate:local -- --keep # deja LocalStack y Firestore Emulator en ejecución
+```
+
+Resultados esperados: `11` notificaciones `SENT` (2 de incidente grave, 1 de incidente leve, 1 de asignación, 2 de documento de conductor por vencer, 1 de documento de vehículo vencido, 2 de mantenimiento y 2 de combustible), `11` eventos de outbox `notification_created_event` en `PUBLISHED`, `+2` en `critical_alerts_pending` y `2` mensajes en la DLQ (`INVALID_ENVELOPE` e `INVALID_EVENT_DATA`). El propio orquestador falla con código distinto de cero si alguna verificación no se cumple.
+
+Limpieza: el servicio se detiene siempre; use `--keep` si necesita inspeccionar las colas o el emulador después de la corrida. La simulación nunca usa el proyecto real de Firebase ni credenciales reales.
+
+### Destinatarios dinámicos
+
+Los correos de los roles fijos (Administrador, Técnico, Gerencia) se resuelven en la colección
+`notification_recipients` de Firestore, con las variables `RECIPIENT_*` como fallback: cambiarlos por
+consola no exige reiniciar el contenedor. Los contactos de conductores se resuelven con el `driver_email`
+del evento o con la colección `driver_contacts` (caché alimentada por eventos; los registros con
+`source = ADMIN` no se sobrescriben). El correo resuelto se guarda como **snapshot**
+(`recipient_email`) al crear la notificación y el despacho lo usa; si no se resuelve, la notificación
+queda `FAILED` con `RECIPIENT_NOT_CONFIGURED` sin perder la alerta.
+
+El aviso al conductor aplica a documentos con `owner_type = DRIVER` (Administrador + conductor) y a
+combustible cuando el evento trae `driver_id`. Los incidentes no notifican al conductor y la asignación
+interrumpida sigue notificando al empleado con `employee_email` (guarda `recipient_user_id = employee_id`).
 
 ## Endpoints
 
-| Método | Ruta                                 | Descripción                                                    |
-| ------ | ------------------------------------ | -------------------------------------------------------------- |
-| `POST` | `/notifications`                     | Crea alerta y notificación manual                              |
-| `GET`  | `/notifications/status`              | Conteos agregados                                              |
-| `GET`  | `/notifications`                     | Listado con filtros, paginación y resumen                      |
-| `GET`  | `/notifications/:id`                 | Detalle con correo enmascarado                                 |
-| `PUT`  | `/notifications/:id/acknowledgement` | Reconocimiento idempotente                                     |
-| `GET`  | `/health`                            | Liveness                                                       |
-| `GET`  | `/ready`                             | Readiness; `503` solo si Firestore falla                       |
-| `GET`  | `/metrics`                           | Métricas Prometheus                                            |
-| `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto |
+| Método | Ruta                                 | Descripción                                                                |
+| ------ | ------------------------------------ | -------------------------------------------------------------------------- |
+| `POST` | `/notifications`                     | Crea alerta y notificación manual; admite `DRIVER` con `recipient_user_id` |
+| `GET`  | `/notifications/status`              | Conteos agregados                                                          |
+| `GET`  | `/notifications`                     | Listado con filtros (incluye `DRIVER`), paginación y resumen               |
+| `GET`  | `/notifications/:id`                 | Detalle con `recipient_user_id` y correo enmascarado                       |
+| `PUT`  | `/notifications/:id/acknowledgement` | Reconocimiento idempotente                                                 |
+| `GET`  | `/health`                            | Liveness                                                                   |
+| `GET`  | `/ready`                             | Readiness; `503` solo si Firestore falla                                   |
+| `GET`  | `/metrics`                           | Métricas Prometheus                                                        |
+| `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto             |
+
+Para `recipient_role = DRIVER`, `POST /notifications` exige `recipient_user_id` (driver_id) y resuelve el
+correo de `recipient_email` o de `driver_contacts`; sin correo resoluble responde `400` con
+`RECIPIENT_NOT_CONFIGURED`. Los demás roles no aceptan `recipient_user_id` ni `recipient_email`, y
+`EMPLOYEE` sigue rechazado.
 
 Contrato completo: `openapi/notification-service.yaml`.
 
@@ -143,9 +187,12 @@ Contrato completo: `openapi/notification-service.yaml`.
 1. SQS entrega un sobre con `event_id`, `event_type`, `version`, `occurred_at`, `source`,
    `correlation_id` y `data`.
 2. El registry resuelve uno de los siete eventos con aviso (más el alias de combustible).
-3. `ProcessDomainEvent` valida el sobre y, en una transacción, crea la alerta, sus notificaciones,
-   `processed_events/{event_id}` y los `notification_created_event` en la outbox.
-4. El scheduler toma notificaciones `PENDING` vencidas, reserva con lease y envía correo.
+3. `ProcessDomainEvent` valida el sobre, resuelve el correo de cada destinatario con el directorio
+   (`notification_recipients` / `driver_contacts`, fallback `RECIPIENT_*`) y, en una transacción, crea la
+   alerta, sus notificaciones con el snapshot del correo, `processed_events/{event_id}` y los
+   `notification_created_event` en la outbox. Tras el commit hace upsert best-effort de `driver_contacts`.
+4. El scheduler toma notificaciones `PENDING` vencidas, reserva con lease y envía el correo usando el
+   snapshot guardado.
 5. Los fallos transitorios se reprograman; los permanentes o el agotamiento de intentos dejan
    `FAILED`. Un Circuit Breaker abierto libera la reserva y conserva `PENDING`.
 6. `PUT /acknowledgement` actualiza la alerta y todas sus notificaciones a `ACKNOWLEDGED`.
@@ -195,6 +242,19 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- `notification_recipients` y `driver_contacts` se administran por consola de Firestore (sin endpoint
+  administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad. Las reglas de
+  Firestore (`firestore.rules`) bloquean el acceso de clientes a ambas colecciones y no restringen el
+  Admin SDK ni la consola; están aplicadas en el emulador y su despliegue al proyecto real es un paso
+  manual del equipo, igual que la carga de los 3 roles (`scripts/firestore-seed-directory.js`).
+- El Outbox limita las publicaciones fallidas con `OUTBOX_MAX_ATTEMPTS` (4 por defecto) y persiste un
+  estado terminal `DEAD` (dead letter lógico en Firestore, sin cola física nueva); el registro se
+  conserva para auditoría.
+- `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
+  y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
+  no expone la antigüedad del mensaje más antiguo.
+- El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
+  respuestas y no viaja en los eventos propios ni en la outbox.
 - Los contratos de varios eventos siguen pendientes. Los handlers toleran campos opcionales y los
   eventos sin contrato se ignoran explícitamente.
 - La cobertura objetivo del núcleo está configurada en 90 % de líneas/funciones/statements y 85 %
@@ -283,8 +343,10 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Índice documental: `docs/README.md`
 - Estado actual: `docs/estado/estado-actual.md`
 - Backlog: `docs/estado/backlog.md`
-- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.1.md`
-- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.1.docx`
+- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.5.md`
+- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados)
+- Product Backlog vigente: `docs/fuentes/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7.xlsx`
+- Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`
 - Plan de migración archivado: `docs/archive/migraciones/plan-cambio-kafka-a-sqs-sns.md`

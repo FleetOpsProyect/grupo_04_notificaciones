@@ -19,8 +19,19 @@ describe('configuración', () => {
     expect(config.sqs.maxReceiveCount).toBe(4);
     expect(config.sqs.sourceAllowlist).toEqual([]);
     expect(config.sqs.queueUrl).toBeNull();
+    expect(config.outbox.retryDelaysMs).toEqual([5000, 30000, 120000]);
+    expect(config.outbox.maxAttempts).toBe(4);
+    expect(config.metrics).toEqual({ refreshIntervalMs: 15000, queryTimeoutMs: 2000 });
     expect(config.recipients.MANAGEMENT).toBe('gerencia@example.invalid');
     expect(config.enableSwagger).toBe(false);
+  });
+
+  test('deriva OUTBOX_MAX_ATTEMPTS de los retardos y permite sobrescribirlo', () => {
+    expect(loadConfig({ OUTBOX_RETRY_DELAYS_MS: '1000,2000' }).outbox.maxAttempts).toBe(3);
+    expect(loadConfig({ OUTBOX_MAX_ATTEMPTS: '6' }).outbox.maxAttempts).toBe(6);
+    expect(() => loadConfig({ OUTBOX_MAX_ATTEMPTS: '0' })).toThrow(
+      'Configuración de entorno inválida',
+    );
   });
 
   test('exige credenciales SMTP cuando el proveedor es smtp', () => {

@@ -11,19 +11,19 @@
         "sqs:GetQueueAttributes",
         "sqs:GetQueueUrl"
       ],
-      "Resource": "arn:aws:sqs:us-east-2:020882464612:notifications_queue.fifo"
+      "Resource": "arn:aws:sqs:us-east-2:020882464612:notifications_queue"
     },
     {
       "Sid": "SendToNotificationsDlq",
       "Effect": "Allow",
       "Action": ["sqs:SendMessage", "sqs:GetQueueAttributes"],
-      "Resource": "arn:aws:sqs:us-east-2:020882464612:notifications_dlq.fifo"
+      "Resource": "arn:aws:sqs:us-east-2:020882464612:notifications_dlq"
     },
     {
       "Sid": "PublishOwnNotificationEvents",
       "Effect": "Allow",
       "Action": ["sns:Publish"],
-      "Resource": "arn:aws:sns:us-east-2:020882464612:fleetops_notification_events.fifo"
+      "Resource": "arn:aws:sns:us-east-2:020882464612:fleetops_notification_events"
     }
   ]
 }

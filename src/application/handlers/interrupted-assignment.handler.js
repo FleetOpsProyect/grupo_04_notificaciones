@@ -1,6 +1,9 @@
 const { z } = require('zod');
 const { Type, Severity, RecipientRole } = require('../../domain/enums');
-const { normalizeRecipientEmail } = require('../../domain/value-objects/recipient-email');
+const {
+  isValidRecipientEmail,
+  normalizeRecipientEmail,
+} = require('../../domain/value-objects/recipient-email');
 const { createNotificationPlan } = require('../shared/notification-plan');
 const {
   buildAssignmentInterruptedTemplate,
@@ -12,14 +15,14 @@ const eventType = 'interrupted_assignment_event';
 const assignmentDataSchema = z
   .object({
     assignment_id: identifier,
-    vehicle_id: optionalIdentifier,
-    driver_id: optionalIdentifier,
-    employee_id: optionalIdentifier,
-    employee_email: emailText,
-    incident_id: optionalIdentifier,
-    reassignment_result: z
-      .enum(['MANUAL_REQUIRED', 'AUTOMATIC_SUCCESSFUL', 'AUTOMATIC_FAILED'])
-      .optional(),
+    vehicle_id: identifier,
+    driver_id: identifier,
+    employee_id: identifier,
+    employee_email: emailText.refine((value) => isValidRecipientEmail(value), {
+      message: 'employee_email debe ser un correo válido',
+    }),
+    incident_id: identifier,
+    reassignment_result: z.enum(['MANUAL_REQUIRED', 'AUTOMATIC_SUCCESSFUL', 'AUTOMATIC_FAILED']),
     new_assignment_id: optionalIdentifier,
   })
   .passthrough();
@@ -46,6 +49,7 @@ const buildPlan = (envelope) => {
     notifications: [
       {
         recipient_role: RecipientRole.EMPLOYEE,
+        recipient_user_id: data.employee_id ?? null,
         recipient_email: recipientEmail,
         subject: template.subject,
         message: template.message,

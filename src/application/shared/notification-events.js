@@ -24,6 +24,7 @@ const createOutboxRecord = ({
   next_attempt_at: createdAt,
   created_at: createdAt,
   published_at: null,
+  dead_at: null,
   correlation_id: correlationId,
 });
 

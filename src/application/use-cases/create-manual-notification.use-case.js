@@ -5,22 +5,82 @@ const {
   AcknowledgementStatus,
   DeliveryStatus,
   Origin,
+  RecipientEmailSource,
   RecipientRole,
 } = require('../../domain/enums');
 const { InvalidDataError } = require('../../domain/errors');
+const { normalizeRecipientEmail } = require('../../domain/value-objects/recipient-email');
 const { buildManualNotificationTemplate } = require('../templates/manual-notification.template');
 const { buildCreatedEvent } = require('../shared/notification-events');
 const { formatBogotaIso } = require('../shared/time');
 
 const createCreateManualNotificationUseCase = ({
   unitOfWork,
+  recipientDirectory,
   clock,
   metrics,
   idGenerator = randomUUID,
 }) => {
+  const resolveWithSource = async (role, notification) => {
+    if (typeof recipientDirectory?.resolveWithSource === 'function') {
+      return recipientDirectory.resolveWithSource(role, notification);
+    }
+    const email = (await recipientDirectory?.resolve(role, notification)) ?? null;
+    return { email, source: null };
+  };
+
   return async function createManualNotification(input) {
     if (input.recipient_role === RecipientRole.EMPLOYEE) {
       throw new InvalidDataError('El POST manual no admite el rol EMPLOYEE');
+    }
+
+    if (input.recipient_role !== RecipientRole.DRIVER) {
+      if (input.recipient_user_id !== undefined && input.recipient_user_id !== null) {
+        throw new InvalidDataError('recipient_user_id solo se admite para el rol DRIVER', [
+          { campo: 'recipient_user_id', codigo: 'VALUE_NOT_ALLOWED' },
+        ]);
+      }
+      if (input.recipient_email !== undefined && input.recipient_email !== null) {
+        throw new InvalidDataError('recipient_email solo se admite para el rol DRIVER', [
+          { campo: 'recipient_email', codigo: 'VALUE_NOT_ALLOWED' },
+        ]);
+      }
+    }
+
+    let recipientUserId = null;
+    let recipientEmail;
+    let recipientEmailSource;
+
+    if (input.recipient_role === RecipientRole.DRIVER) {
+      if (typeof input.recipient_user_id !== 'string' || input.recipient_user_id.trim() === '') {
+        throw new InvalidDataError('recipient_user_id es obligatorio para el rol DRIVER', [
+          { campo: 'recipient_user_id', codigo: 'REQUIRED' },
+        ]);
+      }
+      recipientUserId = input.recipient_user_id.trim();
+
+      if (input.recipient_email !== undefined && input.recipient_email !== null) {
+        recipientEmail = normalizeRecipientEmail(input.recipient_email);
+        recipientEmailSource = RecipientEmailSource.MANUAL;
+      } else {
+        const resolution = await resolveWithSource(RecipientRole.DRIVER, {
+          recipient_user_id: recipientUserId,
+          recipient_email: null,
+        });
+        if (!resolution.email) {
+          throw new InvalidDataError('No hay correo configurado para el conductor', [
+            { campo: 'recipient_email', codigo: 'RECIPIENT_NOT_CONFIGURED' },
+          ]);
+        }
+        recipientEmail = resolution.email;
+        recipientEmailSource = resolution.source ?? RecipientEmailSource.FIRESTORE_DRIVER;
+      }
+    } else {
+      const resolution = await resolveWithSource(input.recipient_role, {
+        recipient_email: null,
+      });
+      recipientEmail = resolution.email ?? null;
+      recipientEmailSource = resolution.source ?? null;
     }
 
     const now = clock.now();
@@ -54,7 +114,9 @@ const createCreateManualNotificationUseCase = ({
       type: input.type,
       severity: input.severity,
       recipient_role: input.recipient_role,
-      recipient_email: null,
+      recipient_user_id: recipientUserId,
+      recipient_email: recipientEmail,
+      recipient_email_source: recipientEmailSource,
       subject: template.subject,
       message: template.message,
       reference_id: input.reference_id ?? null,
