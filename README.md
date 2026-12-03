@@ -59,13 +59,15 @@ El smoke no debe ejecutarse en CI ni con credenciales reales en el repositorio.
 
 ### Integración SQS/SNS con LocalStack
 
-La suite de integración usa Amazon SQS FIFO y SNS en LocalStack.
+La suite de integración usa Amazon SQS estándar y SNS en LocalStack.
 
 ```bash
 docker compose -f docker-compose.localstack.yml up -d
 npm run sqs:setup:localstack
 npm run test:integration
 ```
+
+`sqs:setup:localstack` crea recursos estándar. Si el `.env` local apunta a URLs de una ejecución anterior a V1.6, regenérelo con los recursos nuevos antes de ejecutar las pruebas: esas URLs ya no existen.
 
 `npm test` omite la suite de integración. Para ejecutarla se necesita LocalStack en `AWS_ENDPOINT_URL` (por defecto `http://127.0.0.1:4566`) y las variables `SQS_*` del `.env`.
 
@@ -106,7 +108,7 @@ Variables relevantes:
 | `PORT`                             | Puerto HTTP, `3000` por defecto                                                                     |
 | `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                                                                  |
 | `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                                                                         |
-| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                                                             |
+| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas SQS estándar del servicio                                                                     |
 | `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto                                                           |
 | `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada                                               |
 | `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`                                                      |
@@ -208,7 +210,7 @@ npm run test:coverage     # cobertura del núcleo
 npm run lint              # ESLint
 npm run format:check      # Prettier
 npm run openapi:validate  # Swagger Parser
-npm run sqs:setup:localstack # Crea colas FIFO y topic SNS en LocalStack
+npm run sqs:setup:localstack # Crea colas y topic SNS estándar en LocalStack
 npm run sqs:publish          # Publica un evento de prueba
 npm run firestore:event   # Inspecciona un evento procesado
 npm run firestore:cleanup # Elimina datos de un evento de prueba
@@ -343,8 +345,8 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Índice documental: `docs/README.md`
 - Estado actual: `docs/estado/estado-actual.md`
 - Backlog: `docs/estado/backlog.md`
-- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.5.md`
-- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados)
+- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.6.md`
+- DAS V1.5 (vigente para contratos/API; broker FIFO pendiente de regenerar): `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados). Para el broker rige la arquitectura V1.6.
 - Product Backlog vigente: `docs/fuentes/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7.xlsx`
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
