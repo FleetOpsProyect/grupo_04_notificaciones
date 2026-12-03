@@ -439,20 +439,16 @@ const purgeQueue = async (sqsClient, queueUrl, label) => {
   await drainQueue(sqsClient, queueUrl);
 };
 
-const publishScenarios = async ({ sqsClient, queueUrl, scenarios, runId }) => {
+const publishScenarios = async ({ sqsClient, queueUrl, scenarios }) => {
   const published = [];
   for (const [name, scenario] of Object.entries(scenarios)) {
     const body = scenario.raw ?? JSON.stringify(scenario.envelope);
     const eventId = scenario.envelope?.event_id ?? null;
-    const groupId = eventId ?? `invalid-${runId}-${name}`;
-    const deduplicationId = `${groupId}-${runId}`;
 
     await sqsClient.send(
       new SendMessageCommand({
         QueueUrl: queueUrl,
         MessageBody: body,
-        MessageGroupId: groupId,
-        MessageDeduplicationId: deduplicationId,
         MessageAttributes: {
           event_type: {
             DataType: 'String',
@@ -750,12 +746,10 @@ const main = async () => {
     );
 
     const scenarios = buildScenarios({ source: 'local-simulation' });
-    const runId = `${Date.now()}-${randomUUID().slice(0, 8)}`;
     await publishScenarios({
       sqsClient,
       queueUrl: resources.queueUrl,
       scenarios,
-      runId,
     });
 
     const scenarioResults = await waitForScenarioNotifications(scenarios);

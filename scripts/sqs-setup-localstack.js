@@ -23,15 +23,7 @@ const getQueueArn = async (sqs, queueUrl) => {
 };
 
 const ensureTopic = async (sns, name) => {
-  const res = await sns.send(
-    new CreateTopicCommand({
-      Name: name,
-      Attributes: {
-        FifoTopic: 'true',
-        ContentBasedDeduplication: 'true',
-      },
-    }),
-  );
+  const res = await sns.send(new CreateTopicCommand({ Name: name }));
   return res.TopicArn;
 };
 
@@ -45,15 +37,10 @@ const setupLocalStackResources = async ({
   const sns = new SNSClient({ region, endpoint, credentials });
 
   try {
-    const dlqUrl = await ensureQueue(sqs, 'notifications_dlq.fifo', {
-      FifoQueue: 'true',
-      ContentBasedDeduplication: 'true',
-    });
+    const dlqUrl = await ensureQueue(sqs, 'notifications_dlq');
     const dlqArn = await getQueueArn(sqs, dlqUrl);
 
-    const queueUrl = await ensureQueue(sqs, 'notifications_queue.fifo', {
-      FifoQueue: 'true',
-      ContentBasedDeduplication: 'true',
+    const queueUrl = await ensureQueue(sqs, 'notifications_queue', {
       VisibilityTimeout: '30',
     });
 
@@ -69,7 +56,7 @@ const setupLocalStackResources = async ({
       }),
     );
 
-    const topicArn = await ensureTopic(sns, 'fleetops_notification_events.fifo');
+    const topicArn = await ensureTopic(sns, 'fleetops_notification_events');
 
     return { region, endpoint, queueUrl, dlqUrl, topicArn };
   } finally {

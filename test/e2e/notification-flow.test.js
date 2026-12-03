@@ -4,7 +4,7 @@ describe('flujo E2E por casos de uso', () => {
   test('evento -> persistencia -> despacho -> consulta -> reconocimiento', async () => {
     const context = createTestContext();
     const processed = await context.useCases.processDomainEvent(eventEnvelope(), {
-      queue_url: 'http://localhost/queue.fifo',
+      queue_url: 'http://localhost/queue',
       message_id: 'msg-1',
     });
     expect(processed.status).toBe('processed');

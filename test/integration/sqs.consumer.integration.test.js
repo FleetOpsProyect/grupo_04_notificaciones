@@ -29,8 +29,8 @@ const credentials = { accessKeyId: 'test', secretAccessKey: 'test' };
 const sqsClient = new SQSClient({ region, endpoint, credentials });
 
 const runId = `${Date.now()}-${process.pid}`;
-const queueName = `it_notifications_${runId}.fifo`;
-const dlqName = `it_notifications_dlq_${runId}.fifo`;
+const queueName = `it_notifications_${runId}`;
+const dlqName = `it_notifications_dlq_${runId}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -76,7 +76,6 @@ describeSqs('consumidor SQS contra LocalStack', () => {
       await sqsClient.send(
         new CreateQueueCommand({
           QueueName: dlqName,
-          Attributes: { FifoQueue: 'true', ContentBasedDeduplication: 'true' },
         }),
       )
     ).QueueUrl;
@@ -87,8 +86,6 @@ describeSqs('consumidor SQS contra LocalStack', () => {
         new CreateQueueCommand({
           QueueName: queueName,
           Attributes: {
-            FifoQueue: 'true',
-            ContentBasedDeduplication: 'true',
             VisibilityTimeout: '2',
           },
         }),
@@ -150,14 +147,12 @@ describeSqs('consumidor SQS contra LocalStack', () => {
     await consumer.start();
   };
 
-  const publish = async (body, { dedupId } = {}) => {
+  const publish = async (body) => {
     const envelope = typeof body === 'string' ? null : body;
     await sqsClient.send(
       new SendMessageCommand({
         QueueUrl: queueUrl,
         MessageBody: typeof body === 'string' ? body : JSON.stringify(body),
-        MessageGroupId: envelope?.event_id ?? `invalid-${randomUUID()}`,
-        MessageDeduplicationId: dedupId ?? envelope?.event_id ?? randomUUID(),
         MessageAttributes: {
           event_type: {
             DataType: 'String',
@@ -257,8 +252,6 @@ describeSqs('consumidor SQS contra LocalStack', () => {
       new SendMessageCommand({
         QueueUrl: dlqUrl,
         MessageBody: '{"event_id":"dlq-metrics"}',
-        MessageGroupId: `dlq-metrics-${randomUUID()}`,
-        MessageDeduplicationId: randomUUID(),
       }),
     );
     await waitFor(

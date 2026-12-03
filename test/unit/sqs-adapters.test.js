@@ -104,7 +104,7 @@ describe('Publicador SQS de DLQ', () => {
   const createPublisher = (send) =>
     createSqsDeadLetterPublisher({
       sqsClient: { send },
-      dlqUrl: 'http://localhost:4566/000000000000/notifications_dlq.fifo',
+      dlqUrl: 'http://localhost:4566/000000000000/notifications_dlq',
       clock: { now: () => new Date('2026-10-28T15:00:00.000Z') },
     });
 
@@ -127,31 +127,16 @@ describe('Publicador SQS de DLQ', () => {
     });
 
     const input = send.mock.calls[0][0].input;
-    expect(input.QueueUrl).toContain('notifications_dlq.fifo');
+    expect(input.QueueUrl).toContain('notifications_dlq');
     expect(input.MessageBody).toBe('{"event_id":"x"}');
-    expect(input.MessageGroupId).toBe('group-1');
-    expect(input.MessageDeduplicationId).toBe('msg-1-2-INVALID_ENVELOPE');
+    expect(input).not.toHaveProperty('MessageGroupId');
+    expect(input).not.toHaveProperty('MessageDeduplicationId');
     expect(input.MessageAttributes.event_type.StringValue).toBe('severe_incident_reported_event');
     expect(input.MessageAttributes.error_reason.StringValue).toBe('INVALID_ENVELOPE');
     expect(input.MessageAttributes.receive_count).toEqual({
       DataType: 'Number',
       StringValue: '2',
     });
-  });
-
-  test('usa el event_id como grupo si el mensaje no trae MessageGroupId', async () => {
-    const send = jest.fn().mockResolvedValue({});
-    const publisher = createPublisher(send);
-
-    await publisher.publish({
-      originalMessage: { MessageId: 'msg-2', Body: '{}' },
-      reason: 'PROCESSING_ERROR',
-      context: { event_id: 'evt-2', receive_count: 1 },
-    });
-
-    const input = send.mock.calls[0][0].input;
-    expect(input.MessageGroupId).toBe('evt-2');
-    expect(input.MessageAttributes.receive_count.StringValue).toBe('1');
   });
 
   test('genera un cuerpo mínimo si el mensaje original no trae Body', async () => {
