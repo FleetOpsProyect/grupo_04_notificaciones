@@ -251,6 +251,11 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
+  UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
+  100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
+  por Firestore (`INVALID_ARGUMENT`) responde `400`. `503` queda reservado para fallos de
+  disponibilidad.
 - `notification_recipients` y `driver_contacts` se administran por consola de Firestore (sin endpoint
   administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad. Las reglas de
   Firestore (`firestore.rules`) bloquean el acceso de clientes a ambas colecciones y no restringen el

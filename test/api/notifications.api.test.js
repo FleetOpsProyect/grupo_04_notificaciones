@@ -4,6 +4,7 @@ const {
   createNotificationController,
 } = require('../../src/adapters/in/http/controllers/notification.controller');
 const { createTestContext, eventEnvelope } = require('../helpers/test-context');
+const { ServiceUnavailableError } = require('../../src/domain/errors');
 
 const manualBody = {
   type: 'GENERAL',
@@ -85,6 +86,124 @@ describe('HTTP API de notificaciones', () => {
       .send('{"type":');
     expect(malformed.status).toBe(400);
     expect(malformed.body.codigo).toBe('MALFORMED_JSON');
+  });
+
+  describe('errores de cliente (F6-08)', () => {
+    const ERROR_BODY_KEYS = ['codigo', 'correlation_id', 'mensaje', 'ruta', 'timestamp'];
+
+    const expectNoRecords = (context) => {
+      expect(context.state.alerts.size).toBe(0);
+      expect(context.state.notifications.size).toBe(0);
+      expect(context.state.outboxEvents.size).toBe(0);
+    };
+
+    test.each([
+      ['reference_id', { reference_id: 'f6-\ud800' }],
+      ['message', { message: 'Mensaje con surrogate \udc00 suelto' }],
+    ])(
+      'rechaza %s con surrogate UTF-16 no emparejado sin llegar al repositorio',
+      async (campo, override) => {
+        const context = createTestContext();
+        const unitOfWork = jest.spyOn(context.unitOfWork, 'run');
+        const response = await request(buildApp(context))
+          .post('/notifications')
+          .send({ ...manualBody, ...override });
+
+        expect(response.status).toBe(400);
+        expect(response.body.codigo).toBe('INVALID_DATA');
+        expect(response.body.errores).toContainEqual({ campo, codigo: 'INVALID_UNICODE' });
+        expect(unitOfWork).not.toHaveBeenCalled();
+        expectNoRecords(context);
+      },
+    );
+
+    test('rechaza recipient_user_id con surrogate sin consultar driver_contacts', async () => {
+      const context = createTestContext();
+      const lookup = jest.spyOn(context.repositories.driverContacts, 'findById');
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-\ud800' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errores).toContainEqual({
+        campo: 'recipient_user_id',
+        codigo: 'INVALID_UNICODE',
+      });
+      expect(lookup).not.toHaveBeenCalled();
+      expectNoRecords(context);
+    });
+
+    test('acepta pares surrogate válidos (emoji) en el mensaje', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, message: 'Revisión completada \u{1F69A}' });
+
+      expect(response.status).toBe(201);
+    });
+
+    test('responde 413 cuando el cuerpo supera el límite', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, message: 'x'.repeat(150 * 1024) });
+
+      expect(response.status).toBe(413);
+      expect(response.body.codigo).toBe('PAYLOAD_TOO_LARGE');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('responde 415 cuando el charset no es soportado', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json; charset=iso-8859-1')
+        .send(JSON.stringify(manualBody));
+
+      expect(response.status).toBe(415);
+      expect(response.body.codigo).toBe('UNSUPPORTED_MEDIA_TYPE');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('responde 415 cuando el content-encoding no es soportado', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json')
+        .set('Content-Encoding', 'f6-desconocido')
+        .send(JSON.stringify(manualBody));
+
+      expect(response.status).toBe(415);
+      expect(response.body.codigo).toBe('UNSUPPORTED_MEDIA_TYPE');
+      expectNoRecords(context);
+    });
+
+    test('responde 400 cuando el cuerpo comprimido está corrupto', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json')
+        .set('Content-Encoding', 'gzip')
+        .send('esto no es gzip');
+
+      expect(response.status).toBe(400);
+      expect(response.body.codigo).toBe('MALFORMED_REQUEST');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('sigue respondiendo 503 cuando Firestore no está disponible', async () => {
+      const context = createTestContext();
+      jest
+        .spyOn(context.unitOfWork, 'run')
+        .mockRejectedValue(new ServiceUnavailableError('Firestore no está disponible'));
+      const response = await request(buildApp(context)).post('/notifications').send(manualBody);
+
+      expect(response.status).toBe(503);
+      expect(response.body.codigo).toBe('SERVICE_UNAVAILABLE');
+    });
   });
 
   test('POST DRIVER resuelve el correo desde driver_contacts y lo enmascara', async () => {

@@ -1,21 +1,10 @@
 const { Timestamp } = require('firebase-admin/firestore');
-const { DomainError, ServiceUnavailableError } = require('../../../domain/errors');
+const { guardFirestore: guard } = require('./firestore-errors');
 const {
   outboxEventToDocument,
   documentToOutboxEvent,
   toTimestamp,
 } = require('./mappers/outbox-event.mapper');
-
-const guard = async (operation) => {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof DomainError) {
-      throw error;
-    }
-    throw new ServiceUnavailableError('Firestore no está disponible');
-  }
-};
 
 const createOutboxEventFirestoreRepository = (db, transaction = null) => {
   const collection = db.collection('outbox_events');

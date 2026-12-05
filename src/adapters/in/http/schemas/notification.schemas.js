@@ -8,21 +8,26 @@ const {
 const { InvalidDataError, InvalidParametersError } = require('../../../../domain/errors');
 const { isIsoDateTime } = require('../../../../application/shared/time');
 
+// F6-08: un surrogate UTF-16 no emparejado no se puede codificar en UTF-8 y Firestore lo rechazaba
+// como fallo de dependencia (503). Se valida antes de llegar al repositorio.
+const INVALID_UNICODE = 'INVALID_UNICODE';
+const wellFormed = (schema) =>
+  schema.refine((value) => value.isWellFormed(), {
+    message: 'El texto contiene caracteres UTF-16 no válidos',
+    params: { codigo: INVALID_UNICODE },
+  });
+
 const manualNotificationSchema = z.object({
   type: z.enum(TYPE_VALUES),
   severity: z.enum(SEVERITY_VALUES),
   recipient_role: z.enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT', 'DRIVER']),
-  recipient_user_id: z.string().trim().min(1).max(128).optional(),
+  recipient_user_id: wellFormed(z.string().trim().min(1).max(128)).optional(),
   // Se conserva solo para rechazarlo de forma explícita en el caso de uso (STRIX-02/F6-01).
   recipient_email: z.unknown().optional(),
-  message: z.string().trim().min(1).max(500),
-  reference_id: z
-    .string()
-    .trim()
-    .min(1)
-    .max(50)
-    .regex(/^\S+$/, 'reference_id no debe contener espacios')
-    .optional(),
+  message: wellFormed(z.string().trim().min(1).max(500)),
+  reference_id: wellFormed(
+    z.string().trim().min(1).max(50).regex(/^\S+$/, 'reference_id no debe contener espacios'),
+  ).optional(),
 });
 
 const notificationIdSchema = z.object({
@@ -44,7 +49,7 @@ const listQuerySchema = z
     severity: z.enum(SEVERITY_VALUES).optional(),
     delivery_status: z.enum(DELIVERY_STATUS_VALUES).optional(),
     acknowledgement_status: z.enum(ACKNOWLEDGEMENT_STATUS_VALUES).optional(),
-    reference_id: z.string().trim().min(1).max(50).optional(),
+    reference_id: wellFormed(z.string().trim().min(1).max(50)).optional(),
     date_from: dateFilter.optional(),
     date_to: dateFilter.optional(),
     page: z.preprocess(
@@ -69,7 +74,7 @@ const listQuerySchema = z
 const issuesToErrors = (error) =>
   error.issues.map((issue) => ({
     campo: issue.path.length > 0 ? issue.path.join('.') : 'body',
-    codigo: issue.code,
+    codigo: issue.params?.codigo ?? issue.code,
   }));
 
 const parseInput = (schema, value, { ErrorClass = InvalidDataError, message } = {}) => {

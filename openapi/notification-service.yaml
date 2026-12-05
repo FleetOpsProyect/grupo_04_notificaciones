@@ -44,11 +44,18 @@ paths:
             envía, responde INVALID_DATA con errores[{ campo: recipient_email, codigo:
             RECIPIENT_EMAIL_NOT_ALLOWED }] y no se crea la notificación. Para roles
             distintos de DRIVER, recipient_user_id no se acepta (VALUE_NOT_ALLOWED).
-            EMPLOYEE no se admite en la creación manual.
+            EMPLOYEE no se admite en la creación manual. Los textos con surrogates UTF-16
+            no emparejados responden INVALID_DATA con codigo INVALID_UNICODE en el campo
+            afectado. Un JSON malformado responde MALFORMED_JSON y un cuerpo ilegible (por
+            ejemplo, comprimido corrupto) responde MALFORMED_REQUEST.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
@@ -85,6 +92,7 @@ paths:
             enum: [PENDING, ACKNOWLEDGED]
         - name: reference_id
           in: query
+          description: 'Texto UTF-16 bien formado; un surrogate no emparejado responde 400 INVALID_UNICODE.'
           schema:
             type: string
             minLength: 1
@@ -186,6 +194,10 @@ paths:
           $ref: '#/components/responses/InvalidParameters'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
@@ -460,7 +472,7 @@ components:
       properties:
         codigo:
           type: string
-          description: 'Código de error. Valores posibles: INVALID_DATA, MALFORMED_JSON, INVALID_PARAMETERS, INVALID_STATE_TRANSITION, NOTIFICATION_NOT_FOUND, NOT_FOUND, INTERNAL_ERROR y SERVICE_UNAVAILABLE.'
+          description: 'Código de error. Valores posibles: INVALID_DATA, MALFORMED_JSON, MALFORMED_REQUEST, INVALID_PARAMETERS, INVALID_STATE_TRANSITION, NOTIFICATION_NOT_FOUND, NOT_FOUND, PAYLOAD_TOO_LARGE, UNSUPPORTED_MEDIA_TYPE, INTERNAL_ERROR y SERVICE_UNAVAILABLE. SERVICE_UNAVAILABLE se reserva para fallos de disponibilidad de dependencias; un dato rechazado por Firestore responde INVALID_DATA.'
           example: INVALID_DATA
         mensaje:
           type: string
@@ -495,6 +507,18 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     NotFound:
       description: Notificación no encontrada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge:
+      description: El cuerpo supera el límite de 100 kB (PAYLOAD_TOO_LARGE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: Charset o Content-Encoding no soportados (UNSUPPORTED_MEDIA_TYPE)
       content:
         application/json:
           schema:
