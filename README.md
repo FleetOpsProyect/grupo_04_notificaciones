@@ -119,6 +119,7 @@ Variables relevantes:
 | `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`                                                  |
 | `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`                                                |
 | `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto                                               |
+| `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Allowlist opcional de dominios de destino; vacía = solo se rechazan destinos de origen `MANUAL`     |
 | `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000`                                              |
 | `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto                                                       |
 | `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
@@ -178,9 +179,19 @@ interrumpida sigue notificando al empleado con `employee_email` (guarda `recipie
 | `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto             |
 
 Para `recipient_role = DRIVER`, `POST /notifications` exige `recipient_user_id` (driver_id) y resuelve el
-correo de `recipient_email` o de `driver_contacts`; sin correo resoluble responde `400` con
-`RECIPIENT_NOT_CONFIGURED`. Los demás roles no aceptan `recipient_user_id` ni `recipient_email`, y
-`EMPLOYEE` sigue rechazado.
+correo **solo** desde `driver_contacts`; sin correo resoluble (contacto inexistente, inactivo o sin
+correo) responde `400` con un mensaje genérico y `errores[{campo: recipient_user_id, codigo:
+RECIPIENT_NOT_CONFIGURED}]`. La diferencia `201`/`400` revela si el conductor tiene contacto: es un
+efecto colateral aceptado (F6-05); el correo solo se muestra enmascarado, el rate limiting se delega
+al API Gateway y los rechazos se cuentan en `manual_notifications_rejected_total{reason}` y se
+registran con `correlation_id`, sin `driver_id` ni correo. `recipient_email` ya no se acepta en ningún rol: si se envía, responde
+`400` con `RECIPIENT_EMAIL_NOT_ALLOWED` y no se crea la notificación (corrección F7 de
+`STRIX-02/F6-01`). Los demás roles no aceptan `recipient_user_id`, y `EMPLOYEE` sigue rechazado.
+
+Como defensa en profundidad, el puerto de correo aplica una política de destinatarios: sin
+`EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` rechaza los destinos de origen `MANUAL` (notificaciones heredadas
+con correo elegido por el llamante) y, si la allowlist se configura, solo entrega a sus dominios. El
+rechazo es permanente: la notificación queda `FAILED` con `RECIPIENT_NOT_ALLOWED`.
 
 Contrato completo: `openapi/notification-service.yaml`.
 
@@ -244,6 +255,11 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
+  UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
+  100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
+  por Firestore (`INVALID_ARGUMENT`) responde `400`. `503` queda reservado para fallos de
+  disponibilidad.
 - `notification_recipients` y `driver_contacts` se administran por consola de Firestore (sin endpoint
   administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad. Las reglas de
   Firestore (`firestore.rules`) bloquean el acceso de clientes a ambas colecciones y no restringen el
@@ -254,7 +270,9 @@ test/
   conserva para auditoría.
 - `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
   y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
-  no expone la antigüedad del mensaje más antiguo.
+  no expone la antigüedad del mensaje más antiguo. `manual_notifications_rejected_total{reason}`
+  (`RECIPIENT_NOT_CONFIGURED`, `RECIPIENT_EMAIL_NOT_ALLOWED`) permite alertar sobre enumeración de
+  contactos o intentos de elegir el destino del correo.
 - El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
   respuestas y no viaja en los eventos propios ni en la outbox.
 - Los contratos de varios eventos siguen pendientes. Los handlers toleran campos opcionales y los

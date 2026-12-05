@@ -4,6 +4,7 @@ const {
   createNotificationController,
 } = require('../../src/adapters/in/http/controllers/notification.controller');
 const { createTestContext, eventEnvelope } = require('../helpers/test-context');
+const { ServiceUnavailableError } = require('../../src/domain/errors');
 
 const manualBody = {
   type: 'GENERAL',
@@ -12,6 +13,16 @@ const manualBody = {
   message: 'Mensaje manual de prueba',
   reference_id: 'REF-1',
 };
+
+const driverContact = (overrides = {}) => ({
+  driver_id: 'DRV-1',
+  email: 'conductor@example.invalid',
+  active: true,
+  source: 'ADMIN',
+  updated_at: new Date('2026-10-01T00:00:00.000Z'),
+  updated_by: 'admin@example.invalid',
+  ...overrides,
+});
 
 const fakeMetrics = () => ({
   middleware: (req, res, next) => next(),
@@ -77,8 +88,127 @@ describe('HTTP API de notificaciones', () => {
     expect(malformed.body.codigo).toBe('MALFORMED_JSON');
   });
 
-  test('POST permite DRIVER y expone recipient_user_id en el detalle', async () => {
+  describe('errores de cliente (F6-08)', () => {
+    const ERROR_BODY_KEYS = ['codigo', 'correlation_id', 'mensaje', 'ruta', 'timestamp'];
+
+    const expectNoRecords = (context) => {
+      expect(context.state.alerts.size).toBe(0);
+      expect(context.state.notifications.size).toBe(0);
+      expect(context.state.outboxEvents.size).toBe(0);
+    };
+
+    test.each([
+      ['reference_id', { reference_id: 'f6-\ud800' }],
+      ['message', { message: 'Mensaje con surrogate \udc00 suelto' }],
+    ])(
+      'rechaza %s con surrogate UTF-16 no emparejado sin llegar al repositorio',
+      async (campo, override) => {
+        const context = createTestContext();
+        const unitOfWork = jest.spyOn(context.unitOfWork, 'run');
+        const response = await request(buildApp(context))
+          .post('/notifications')
+          .send({ ...manualBody, ...override });
+
+        expect(response.status).toBe(400);
+        expect(response.body.codigo).toBe('INVALID_DATA');
+        expect(response.body.errores).toContainEqual({ campo, codigo: 'INVALID_UNICODE' });
+        expect(unitOfWork).not.toHaveBeenCalled();
+        expectNoRecords(context);
+      },
+    );
+
+    test('rechaza recipient_user_id con surrogate sin consultar driver_contacts', async () => {
+      const context = createTestContext();
+      const lookup = jest.spyOn(context.repositories.driverContacts, 'findById');
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-\ud800' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errores).toContainEqual({
+        campo: 'recipient_user_id',
+        codigo: 'INVALID_UNICODE',
+      });
+      expect(lookup).not.toHaveBeenCalled();
+      expectNoRecords(context);
+    });
+
+    test('acepta pares surrogate válidos (emoji) en el mensaje', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, message: 'Revisión completada \u{1F69A}' });
+
+      expect(response.status).toBe(201);
+    });
+
+    test('responde 413 cuando el cuerpo supera el límite', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .send({ ...manualBody, message: 'x'.repeat(150 * 1024) });
+
+      expect(response.status).toBe(413);
+      expect(response.body.codigo).toBe('PAYLOAD_TOO_LARGE');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('responde 415 cuando el charset no es soportado', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json; charset=iso-8859-1')
+        .send(JSON.stringify(manualBody));
+
+      expect(response.status).toBe(415);
+      expect(response.body.codigo).toBe('UNSUPPORTED_MEDIA_TYPE');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('responde 415 cuando el content-encoding no es soportado', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json')
+        .set('Content-Encoding', 'f6-desconocido')
+        .send(JSON.stringify(manualBody));
+
+      expect(response.status).toBe(415);
+      expect(response.body.codigo).toBe('UNSUPPORTED_MEDIA_TYPE');
+      expectNoRecords(context);
+    });
+
+    test('responde 400 cuando el cuerpo comprimido está corrupto', async () => {
+      const context = createTestContext();
+      const response = await request(buildApp(context))
+        .post('/notifications')
+        .set('Content-Type', 'application/json')
+        .set('Content-Encoding', 'gzip')
+        .send('esto no es gzip');
+
+      expect(response.status).toBe(400);
+      expect(response.body.codigo).toBe('MALFORMED_REQUEST');
+      expect(Object.keys(response.body).sort()).toEqual(ERROR_BODY_KEYS);
+      expectNoRecords(context);
+    });
+
+    test('sigue respondiendo 503 cuando Firestore no está disponible', async () => {
+      const context = createTestContext();
+      jest
+        .spyOn(context.unitOfWork, 'run')
+        .mockRejectedValue(new ServiceUnavailableError('Firestore no está disponible'));
+      const response = await request(buildApp(context)).post('/notifications').send(manualBody);
+
+      expect(response.status).toBe(503);
+      expect(response.body.codigo).toBe('SERVICE_UNAVAILABLE');
+    });
+  });
+
+  test('POST DRIVER resuelve el correo desde driver_contacts y lo enmascara', async () => {
     const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
     const app = buildApp(context);
     const created = await request(app)
       .post('/notifications')
@@ -86,21 +216,25 @@ describe('HTTP API de notificaciones', () => {
         ...manualBody,
         recipient_role: 'DRIVER',
         recipient_user_id: 'DRV-1',
-        recipient_email: 'conductor@example.com',
       });
 
     expect(created.status).toBe(201);
+    const stored = context.state.notifications.get(created.body.notification_id);
+    expect(stored.recipient_email).toBe('conductor@example.invalid');
+    expect(stored.recipient_email_source).toBe('FIRESTORE_DRIVER');
     const detail = await request(app).get(`/notifications/${created.body.notification_id}`);
     expect(detail.status).toBe(200);
     expect(detail.body).toMatchObject({
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'c***@example.com',
+      recipient_email: 'c***@example.invalid',
     });
+    expect(JSON.stringify(detail.body)).not.toContain('conductor@example.invalid');
   });
 
-  test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED', async () => {
+  test('POST DRIVER con recipient_email responde 400 y no crea registros', async () => {
     const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
     const app = buildApp(context);
     const response = await request(app)
       .post('/notifications')
@@ -108,14 +242,61 @@ describe('HTTP API de notificaciones', () => {
         ...manualBody,
         recipient_role: 'DRIVER',
         recipient_user_id: 'DRV-1',
+        recipient_email: 'destino-elegido@example.invalid',
       });
 
     expect(response.status).toBe(400);
     expect(response.body.codigo).toBe('INVALID_DATA');
     expect(response.body.errores).toContainEqual({
       campo: 'recipient_email',
-      codigo: 'RECIPIENT_NOT_CONFIGURED',
+      codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED',
     });
+    expect(context.state.alerts.size).toBe(0);
+    expect(context.state.notifications.size).toBe(0);
+    expect(context.state.outboxEvents.size).toBe(0);
+  });
+
+  test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED genérico', async () => {
+    const context = createTestContext();
+    const app = buildApp(context);
+    const response = await request(app)
+      .post('/notifications')
+      .send({
+        ...manualBody,
+        recipient_role: 'DRIVER',
+        recipient_user_id: 'DRV-SIN-CONTACTO',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      codigo: 'INVALID_DATA',
+      mensaje: 'No fue posible resolver el destinatario',
+      errores: [{ campo: 'recipient_user_id', codigo: 'RECIPIENT_NOT_CONFIGURED' }],
+    });
+    expect(JSON.stringify(response.body)).not.toContain('DRV-SIN-CONTACTO');
+    expect(context.state.notifications.size).toBe(0);
+  });
+
+  test('POST DRIVER responde igual con contacto inexistente o inactivo (F6-05)', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-INACTIVO', driverContact({ active: false }));
+    const app = buildApp(context);
+    const uniformPart = ({ status, body }) => ({
+      status,
+      codigo: body.codigo,
+      mensaje: body.mensaje,
+      errores: body.errores,
+    });
+
+    const missing = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-INEXISTENTE' });
+    const inactive = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-INACTIVO' });
+
+    expect(uniformPart(inactive)).toEqual(uniformPart(missing));
+    expect(JSON.stringify(inactive.body)).not.toContain('example.invalid');
   });
 
   test('POST rechaza recipient_email o recipient_user_id en roles distintos de DRIVER', async () => {
@@ -127,7 +308,7 @@ describe('HTTP API de notificaciones', () => {
     expect(withEmail.status).toBe(400);
     expect(withEmail.body.errores).toContainEqual({
       campo: 'recipient_email',
-      codigo: 'VALUE_NOT_ALLOWED',
+      codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED',
     });
 
     const withUserId = await request(app)
@@ -142,12 +323,12 @@ describe('HTTP API de notificaciones', () => {
 
   test('GET filtra notificaciones por DRIVER', async () => {
     const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
     await context.useCases.createManualNotification({
       type: 'GENERAL',
       severity: 'INFO',
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'conductor@example.com',
       message: 'Mensaje para conductor',
       correlation_id: 'corr',
     });
@@ -166,7 +347,7 @@ describe('HTTP API de notificaciones', () => {
     expect(listed.body.content[0]).toMatchObject({
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'c***@example.com',
+      recipient_email: 'c***@example.invalid',
     });
   });
 

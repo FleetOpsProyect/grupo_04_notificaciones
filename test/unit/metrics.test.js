@@ -31,6 +31,17 @@ describe('métricas de infraestructura', () => {
     expect(output).toMatch(/outbox_dead_total\{event_type="notification_created_event"\} 1/);
   });
 
+  test('expone los rechazos de notificaciones manuales por motivo', async () => {
+    const metrics = createMetrics();
+    metrics.manualNotificationsRejected.inc({ reason: 'RECIPIENT_NOT_CONFIGURED' });
+
+    const output = await metrics.render();
+
+    expect(output).toMatch(
+      /manual_notifications_rejected_total\{reason="RECIPIENT_NOT_CONFIGURED"\} 1/,
+    );
+  });
+
   test('no altera el contador manual notifications_created_total', async () => {
     const metrics = createMetrics();
     metrics.notificationsCreated.inc({ type: 'GENERAL', severity: 'INFO' });

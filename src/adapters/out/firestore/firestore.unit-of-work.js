@@ -1,4 +1,4 @@
-const { DomainError, ServiceUnavailableError } = require('../../../domain/errors');
+const { toFirestoreDomainError } = require('./firestore-errors');
 const { createAlertFirestoreRepository } = require('./alert.firestore.repository');
 const { createNotificationFirestoreRepository } = require('./notification.firestore.repository');
 const {
@@ -19,10 +19,7 @@ const createFirestoreUnitOfWork = (db) => ({
         return work(transactionRepositories);
       });
     } catch (error) {
-      if (error instanceof DomainError) {
-        throw error;
-      }
-      throw new ServiceUnavailableError('Firestore no está disponible');
+      throw toFirestoreDomainError(error);
     }
   },
 });

@@ -99,6 +99,7 @@ const envSchema = z
     EMAIL_MAX_ATTEMPTS: integer(4, 1),
     EMAIL_CB_FAILURE_THRESHOLD: integer(5, 1),
     EMAIL_CB_RESET_MS: integer(30000, 1),
+    EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: z.string().trim().default(''),
 
     DISPATCH_INTERVAL_MS: integer(10000, 1),
     DISPATCH_BATCH_SIZE: integer(20, 1),
@@ -153,6 +154,9 @@ const loadConfig = (environment = process.env) => {
   const consumerRetryDelays = csv(value.CONSUMER_RETRY_DELAYS_MS).map(Number);
   const outboxRetryDelays = csv(value.OUTBOX_RETRY_DELAYS_MS).map(Number);
   const sourceAllowlist = csv(value.EVENT_SOURCE_ALLOWLIST).map((item) => item.toLowerCase());
+  const recipientDomainAllowlist = csv(value.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST).map((item) =>
+    item.toLowerCase(),
+  );
   if (retryDelays.some((item) => !Number.isFinite(item) || item < 0)) {
     throw new Error('EMAIL_RETRY_DELAYS_MS contiene valores inválidos');
   }
@@ -216,6 +220,7 @@ const loadConfig = (environment = process.env) => {
       maxAttempts: value.EMAIL_MAX_ATTEMPTS,
       circuitBreakerThreshold: value.EMAIL_CB_FAILURE_THRESHOLD,
       circuitBreakerResetMs: value.EMAIL_CB_RESET_MS,
+      recipientDomainAllowlist: Object.freeze(recipientDomainAllowlist),
     }),
     dispatch: Object.freeze({
       intervalMs: value.DISPATCH_INTERVAL_MS,

@@ -52,6 +52,10 @@ const createDispatchPendingNotificationsUseCase = ({
         continue;
       }
       result.claimed += 1;
+      // Con snapshot se informa su origen; sin snapshot el correo se re-resuelve del directorio.
+      const recipientEmailSource = claimed.recipient_email
+        ? (claimed.recipient_email_source ?? null)
+        : null;
       const recipient =
         claimed.recipient_email ??
         (await recipientDirectory.resolve(claimed.recipient_role, claimed));
@@ -73,6 +77,7 @@ const createDispatchPendingNotificationsUseCase = ({
           subject: claimed.subject,
           text: claimed.message,
           notificationId: claimed.notification_id,
+          recipientEmailSource,
         });
         const sent = claimed.markSent(clock.now(), response.provider_message_id);
         await persistSent(sent);

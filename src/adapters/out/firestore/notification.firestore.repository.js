@@ -1,5 +1,5 @@
 const { Timestamp } = require('firebase-admin/firestore');
-const { DomainError, ServiceUnavailableError } = require('../../../domain/errors');
+const { guardFirestore: guard } = require('./firestore-errors');
 const {
   ACKNOWLEDGEMENT_STATUS_VALUES,
   DELIVERY_STATUS_VALUES,
@@ -25,19 +25,6 @@ const buildFallbackLogFields = (filters, page, size, error) => {
     error_name: source?.name ?? null,
     error_code: source?.code ?? null,
   };
-};
-
-const guard = async (operation) => {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof DomainError) {
-      throw error;
-    }
-    const wrapped = new ServiceUnavailableError('Firestore no está disponible');
-    wrapped.cause = error;
-    throw wrapped;
-  }
 };
 
 const applyFilters = (query, filters) => {

@@ -15,6 +15,31 @@ const MESSAGE_BY_CODE = Object.freeze({
   INTERNAL_ERROR: 'Error interno del servidor',
 });
 
+// F6-08: errores de cliente del parser del cuerpo (body-parser/http-errors). Se responde con un
+// cuerpo genérico, sin el mensaje ni la traza del parser.
+const CLIENT_ERROR_BY_STATUS = Object.freeze({
+  413: {
+    codigo: 'PAYLOAD_TOO_LARGE',
+    mensaje: 'El cuerpo de la solicitud supera el tamaño permitido',
+  },
+  415: {
+    codigo: 'UNSUPPORTED_MEDIA_TYPE',
+    mensaje: 'Charset o codificación del contenido no soportados',
+  },
+});
+const MALFORMED_REQUEST = Object.freeze({
+  codigo: 'MALFORMED_REQUEST',
+  mensaje: 'No fue posible leer el cuerpo de la solicitud',
+});
+
+const clientHttpStatusOf = (error) => {
+  const status = error?.status ?? error?.statusCode;
+  if (error?.expose === true && Number.isInteger(status) && status >= 400 && status < 500) {
+    return status;
+  }
+  return null;
+};
+
 const buildErrorBody = ({ req, codigo, mensaje, errores }) => ({
   codigo,
   mensaje,
@@ -36,6 +61,18 @@ const errorHandler = (logger) => (error, req, res, next) => {
         req,
         codigo: 'MALFORMED_JSON',
         mensaje: 'El cuerpo de la solicitud no contiene JSON válido',
+      }),
+    );
+    return;
+  }
+
+  const clientStatus = clientHttpStatusOf(error);
+  if (clientStatus !== null) {
+    const known = CLIENT_ERROR_BY_STATUS[clientStatus];
+    res.status(known ? clientStatus : 400).json(
+      buildErrorBody({
+        req,
+        ...(known ?? MALFORMED_REQUEST),
       }),
     );
     return;
