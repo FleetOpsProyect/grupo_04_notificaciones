@@ -13,7 +13,8 @@ const manualNotificationSchema = z.object({
   severity: z.enum(SEVERITY_VALUES),
   recipient_role: z.enum(['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN', 'MANAGEMENT', 'DRIVER']),
   recipient_user_id: z.string().trim().min(1).max(128).optional(),
-  recipient_email: z.string().trim().min(1).max(254).optional(),
+  // Se conserva solo para rechazarlo de forma explícita en el caso de uso (STRIX-02/F6-01).
+  recipient_email: z.unknown().optional(),
   message: z.string().trim().min(1).max(500),
   reference_id: z
     .string()

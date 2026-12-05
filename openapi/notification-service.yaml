@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FleetOps Notification Service API
-  version: 1.3.0
+  version: 1.4.0
   description: API del microservicio de Notificaciones de FleetOps (Grupo 04).
 servers:
   - url: http://localhost:3000
@@ -38,10 +38,12 @@ paths:
         '400':
           description: >-
             Datos inválidos. Para recipient_role=DRIVER, recipient_user_id es obligatorio
-            y el correo debe venir en recipient_email o existir en driver_contacts; si no
-            se resuelve, responde INVALID_DATA con errores[{ campo: recipient_email,
-            codigo: RECIPIENT_NOT_CONFIGURED }]. Para roles distintos de DRIVER,
-            recipient_user_id y recipient_email no se aceptan (VALUE_NOT_ALLOWED).
+            y el correo se resuelve únicamente desde driver_contacts; si no se resuelve,
+            responde INVALID_DATA con errores[{ campo: recipient_email, codigo:
+            RECIPIENT_NOT_CONFIGURED }]. recipient_email no se acepta en ningún rol: si se
+            envía, responde INVALID_DATA con errores[{ campo: recipient_email, codigo:
+            RECIPIENT_EMAIL_NOT_ALLOWED }] y no se crea la notificación. Para roles
+            distintos de DRIVER, recipient_user_id no se acepta (VALUE_NOT_ALLOWED).
             EMPLOYEE no se admite en la creación manual.
           content:
             application/json:
@@ -247,6 +249,11 @@ components:
     CreateManualNotificationRequest:
       type: object
       required: [type, severity, recipient_role, message]
+      description: >-
+        El destino del correo nunca lo elige el llamante: los roles fijos se resuelven con
+        notification_recipients y DRIVER con driver_contacts[recipient_user_id]. El campo
+        recipient_email ya no forma parte del contrato; si se envía, la solicitud se rechaza
+        con 400 RECIPIENT_EMAIL_NOT_ALLOWED.
       properties:
         type:
           type: string
@@ -263,16 +270,7 @@ components:
           maxLength: 128
           nullable: true
           description: >-
-            Obligatorio para recipient_role=DRIVER (driver_id). No permitido para los
-            demás roles.
-        recipient_email:
-          type: string
-          format: email
-          minLength: 1
-          maxLength: 254
-          nullable: true
-          description: >-
-            Opcional para recipient_role=DRIVER. Si no se envía, se busca en
+            Obligatorio para recipient_role=DRIVER (driver_id); el correo se resuelve en
             driver_contacts[recipient_user_id]. No permitido para los demás roles.
         message:
           type: string

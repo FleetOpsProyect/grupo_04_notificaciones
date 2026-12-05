@@ -63,6 +63,17 @@ describe('configuración', () => {
     );
   });
 
+  test('normaliza la allowlist de dominios de correo y la deja vacía por defecto', () => {
+    expect(loadConfig({}).email.recipientDomainAllowlist).toEqual([]);
+    const config = loadConfig({
+      EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: ' Example.Invalid , flota.example.invalid ,, ',
+    });
+    expect(config.email.recipientDomainAllowlist).toEqual([
+      'example.invalid',
+      'flota.example.invalid',
+    ]);
+  });
+
   test('normaliza la allowlist de source', () => {
     const config = loadConfig({ EVENT_SOURCE_ALLOWLIST: ' Incident , Fuel ,, ' });
     expect(config.sqs.sourceAllowlist).toEqual(['incident', 'fuel']);

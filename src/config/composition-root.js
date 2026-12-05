@@ -25,6 +25,9 @@ const {
   createResilientEmailSender,
 } = require('../adapters/out/email/resilient-email-sender.decorator');
 const {
+  createRecipientPolicyEmailSender,
+} = require('../adapters/out/email/recipient-policy-email-sender.decorator');
+const {
   createFirestoreRecipientDirectory,
 } = require('../adapters/out/firestore/firestore-recipient.directory');
 const { GetQueueAttributesCommand } = require('@aws-sdk/client-sqs');
@@ -106,13 +109,19 @@ const createContainer = (config) => {
   } else {
     baseEmailSender = createConsoleEmailSender({ logger });
   }
-  const emailSender = createResilientEmailSender({
+  const resilientEmailSender = createResilientEmailSender({
     sender: baseEmailSender,
     timeoutMs: config.email.timeoutMs,
     circuitBreakerThreshold: config.email.circuitBreakerThreshold,
     circuitBreakerResetMs: config.email.circuitBreakerResetMs,
     metrics,
     logger,
+  });
+  // La política va por fuera del Circuit Breaker: un destino rechazado no cuenta como fallo
+  // del proveedor ni consume intentos de envío.
+  const emailSender = createRecipientPolicyEmailSender({
+    sender: resilientEmailSender,
+    allowedDomains: config.email.recipientDomainAllowlist ?? [],
   });
 
   const processDomainEvent = createProcessDomainEventUseCase({

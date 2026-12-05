@@ -13,6 +13,16 @@ const manualBody = {
   reference_id: 'REF-1',
 };
 
+const driverContact = (overrides = {}) => ({
+  driver_id: 'DRV-1',
+  email: 'conductor@example.invalid',
+  active: true,
+  source: 'ADMIN',
+  updated_at: new Date('2026-10-01T00:00:00.000Z'),
+  updated_by: 'admin@example.invalid',
+  ...overrides,
+});
+
 const fakeMetrics = () => ({
   middleware: (req, res, next) => next(),
   contentType: 'text/plain; version=0.0.4',
@@ -77,8 +87,9 @@ describe('HTTP API de notificaciones', () => {
     expect(malformed.body.codigo).toBe('MALFORMED_JSON');
   });
 
-  test('POST permite DRIVER y expone recipient_user_id en el detalle', async () => {
+  test('POST DRIVER resuelve el correo desde driver_contacts y lo enmascara', async () => {
     const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
     const app = buildApp(context);
     const created = await request(app)
       .post('/notifications')
@@ -86,17 +97,44 @@ describe('HTTP API de notificaciones', () => {
         ...manualBody,
         recipient_role: 'DRIVER',
         recipient_user_id: 'DRV-1',
-        recipient_email: 'conductor@example.com',
       });
 
     expect(created.status).toBe(201);
+    const stored = context.state.notifications.get(created.body.notification_id);
+    expect(stored.recipient_email).toBe('conductor@example.invalid');
+    expect(stored.recipient_email_source).toBe('FIRESTORE_DRIVER');
     const detail = await request(app).get(`/notifications/${created.body.notification_id}`);
     expect(detail.status).toBe(200);
     expect(detail.body).toMatchObject({
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'c***@example.com',
+      recipient_email: 'c***@example.invalid',
     });
+    expect(JSON.stringify(detail.body)).not.toContain('conductor@example.invalid');
+  });
+
+  test('POST DRIVER con recipient_email responde 400 y no crea registros', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
+    const app = buildApp(context);
+    const response = await request(app)
+      .post('/notifications')
+      .send({
+        ...manualBody,
+        recipient_role: 'DRIVER',
+        recipient_user_id: 'DRV-1',
+        recipient_email: 'destino-elegido@example.invalid',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.codigo).toBe('INVALID_DATA');
+    expect(response.body.errores).toContainEqual({
+      campo: 'recipient_email',
+      codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED',
+    });
+    expect(context.state.alerts.size).toBe(0);
+    expect(context.state.notifications.size).toBe(0);
+    expect(context.state.outboxEvents.size).toBe(0);
   });
 
   test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED', async () => {
@@ -127,7 +165,7 @@ describe('HTTP API de notificaciones', () => {
     expect(withEmail.status).toBe(400);
     expect(withEmail.body.errores).toContainEqual({
       campo: 'recipient_email',
-      codigo: 'VALUE_NOT_ALLOWED',
+      codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED',
     });
 
     const withUserId = await request(app)
@@ -142,12 +180,12 @@ describe('HTTP API de notificaciones', () => {
 
   test('GET filtra notificaciones por DRIVER', async () => {
     const context = createTestContext();
+    context.state.driverContacts.set('DRV-1', driverContact());
     await context.useCases.createManualNotification({
       type: 'GENERAL',
       severity: 'INFO',
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'conductor@example.com',
       message: 'Mensaje para conductor',
       correlation_id: 'corr',
     });
@@ -166,7 +204,7 @@ describe('HTTP API de notificaciones', () => {
     expect(listed.body.content[0]).toMatchObject({
       recipient_role: 'DRIVER',
       recipient_user_id: 'DRV-1',
-      recipient_email: 'c***@example.com',
+      recipient_email: 'c***@example.invalid',
     });
   });
 

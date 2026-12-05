@@ -440,22 +440,25 @@ describe('destinatarios dinámicos', () => {
     );
   });
 
-  test('manual DRIVER con correo guarda snapshot del request', async () => {
+  test('manual DRIVER rechaza recipient_email del llamante sin crear registros', async () => {
     const context = createTestContext();
-    const result = await context.useCases.createManualNotification(
-      manualInput({
-        recipient_role: RecipientRole.DRIVER,
-        recipient_user_id: 'DRV-1',
-        recipient_email: ' Conductor@Example.com ',
-      }),
-    );
-    const notification = context.state.notifications.get(result.notification_id);
-    expect(notification).toMatchObject({
-      recipient_role: RecipientRole.DRIVER,
-      recipient_user_id: 'DRV-1',
-      recipient_email: 'conductor@example.com',
-      recipient_email_source: 'MANUAL',
+    context.state.driverContacts.set('DRV-1', driverContact());
+
+    await expect(
+      context.useCases.createManualNotification(
+        manualInput({
+          recipient_role: RecipientRole.DRIVER,
+          recipient_user_id: 'DRV-1',
+          recipient_email: 'destino-elegido@example.invalid',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      errors: [{ campo: 'recipient_email', codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED' }],
     });
+    expect(context.state.alerts.size).toBe(0);
+    expect(context.state.notifications.size).toBe(0);
+    expect(context.state.outboxEvents.size).toBe(0);
   });
 
   test('manual DRIVER resuelve el correo desde driver_contacts', async () => {
@@ -492,7 +495,7 @@ describe('destinatarios dinámicos', () => {
     const context = createTestContext();
     await expect(
       context.useCases.createManualNotification(
-        manualInput({ recipient_role: RecipientRole.DRIVER, recipient_email: 'drv@example.com' }),
+        manualInput({ recipient_role: RecipientRole.DRIVER }),
       ),
     ).rejects.toMatchObject({
       code: 'INVALID_DATA',
@@ -508,7 +511,7 @@ describe('destinatarios dinámicos', () => {
       ),
     ).rejects.toMatchObject({
       code: 'INVALID_DATA',
-      errors: [{ campo: 'recipient_email', codigo: 'VALUE_NOT_ALLOWED' }],
+      errors: [{ campo: 'recipient_email', codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED' }],
     });
     await expect(
       context.useCases.createManualNotification(
