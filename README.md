@@ -193,7 +193,7 @@ Como defensa en profundidad, el puerto de correo aplica una política de destina
 con correo elegido por el llamante) y, si la allowlist se configura, solo entrega a sus dominios. El
 rechazo es permanente: la notificación queda `FAILED` con `RECIPIENT_NOT_ALLOWED`.
 
-Contrato completo: `openapi/notification-service.yaml`.
+Contrato completo: `openapi/notification-service.yaml` (v1.4.0).
 
 ## Flujo principal
 
