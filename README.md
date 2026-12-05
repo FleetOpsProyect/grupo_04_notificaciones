@@ -364,8 +364,9 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Estado actual: `docs/estado/estado-actual.md`
 - Backlog: `docs/estado/backlog.md`
 - Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.6.md`
-- DAS V1.5 (vigente para contratos/API; broker FIFO pendiente de regenerar): `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados). Para el broker rige la arquitectura V1.6.
-- Product Backlog vigente: `docs/fuentes/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7.xlsx`
+- DAS V1.6 (vigente para contratos/API desde el 2026-12-05; broker SNS/SQS estándar): `docs/fuentes/G04_DAS_Notificaciones_V1.6.docx` (con `das_v16.txt` y `G04_DAS_Notificaciones_V1.6.pdf` como derivados). La arquitectura V1.6 describe la implementación vigente.
+- V1.5 FIFO y V1.5 Estándar (históricas, no normativas): `docs/archive/V1.5/` con los sufijos `_FIFO` y `_Estandar` (`G04_DAS_Notificaciones_V1.5_FIFO.docx/pdf`, `G04_DAS_Notificaciones_V1.5_Estandar.docx/pdf`, `das_v15_FIFO.txt` y `das_v15_Estandar.txt`).
+- Product Backlog vigente: `docs/fuentes/G04_20261205_ProductBacklog_FleetOps_Notificaciones_V1.8.xlsx` (broker SNS/SQS estándar). La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`
