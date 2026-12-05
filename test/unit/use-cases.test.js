@@ -487,8 +487,35 @@ describe('destinatarios dinámicos', () => {
       ),
     ).rejects.toMatchObject({
       code: 'INVALID_DATA',
-      errors: [{ campo: 'recipient_email', codigo: 'RECIPIENT_NOT_CONFIGURED' }],
+      message: 'No fue posible resolver el destinatario',
+      errors: [{ campo: 'recipient_user_id', codigo: 'RECIPIENT_NOT_CONFIGURED' }],
     });
+  });
+
+  test.each([
+    [
+      'RECIPIENT_NOT_CONFIGURED',
+      { recipient_role: RecipientRole.DRIVER, recipient_user_id: 'DRV-SIN-CONTACTO' },
+    ],
+    [
+      'RECIPIENT_EMAIL_NOT_ALLOWED',
+      { recipient_role: RecipientRole.DRIVER, recipient_email: 'x@example.invalid' },
+    ],
+  ])('manual rechazado por %s cuenta la métrica y registra sin PII', async (reason, input) => {
+    const context = createTestContext();
+
+    await expect(
+      context.useCases.createManualNotification(manualInput(input)),
+    ).rejects.toBeInstanceOf(InvalidDataError);
+
+    expect(context.metrics.manualNotificationsRejected.inc).toHaveBeenCalledWith({ reason });
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      { reason, correlation_id: 'corr-manual' },
+      'Notificación manual rechazada',
+    );
+    const logged = JSON.stringify(context.logger.warn.mock.calls);
+    expect(logged).not.toContain('DRV-SIN-CONTACTO');
+    expect(logged).not.toContain('x@example.invalid');
   });
 
   test('manual DRIVER exige recipient_user_id', async () => {

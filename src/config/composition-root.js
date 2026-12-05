@@ -138,6 +138,7 @@ const createContainer = (config) => {
     recipientDirectory,
     clock,
     metrics,
+    logger,
   });
   const getNotificationStatus = createGetNotificationStatusUseCase({
     alertRepository,

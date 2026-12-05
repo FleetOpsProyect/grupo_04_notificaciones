@@ -256,7 +256,7 @@ describe('HTTP API de notificaciones', () => {
     expect(context.state.outboxEvents.size).toBe(0);
   });
 
-  test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED', async () => {
+  test('POST DRIVER sin correo resoluble responde RECIPIENT_NOT_CONFIGURED genérico', async () => {
     const context = createTestContext();
     const app = buildApp(context);
     const response = await request(app)
@@ -264,15 +264,39 @@ describe('HTTP API de notificaciones', () => {
       .send({
         ...manualBody,
         recipient_role: 'DRIVER',
-        recipient_user_id: 'DRV-1',
+        recipient_user_id: 'DRV-SIN-CONTACTO',
       });
 
     expect(response.status).toBe(400);
-    expect(response.body.codigo).toBe('INVALID_DATA');
-    expect(response.body.errores).toContainEqual({
-      campo: 'recipient_email',
-      codigo: 'RECIPIENT_NOT_CONFIGURED',
+    expect(response.body).toMatchObject({
+      codigo: 'INVALID_DATA',
+      mensaje: 'No fue posible resolver el destinatario',
+      errores: [{ campo: 'recipient_user_id', codigo: 'RECIPIENT_NOT_CONFIGURED' }],
     });
+    expect(JSON.stringify(response.body)).not.toContain('DRV-SIN-CONTACTO');
+    expect(context.state.notifications.size).toBe(0);
+  });
+
+  test('POST DRIVER responde igual con contacto inexistente o inactivo (F6-05)', async () => {
+    const context = createTestContext();
+    context.state.driverContacts.set('DRV-INACTIVO', driverContact({ active: false }));
+    const app = buildApp(context);
+    const uniformPart = ({ status, body }) => ({
+      status,
+      codigo: body.codigo,
+      mensaje: body.mensaje,
+      errores: body.errores,
+    });
+
+    const missing = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-INEXISTENTE' });
+    const inactive = await request(app)
+      .post('/notifications')
+      .send({ ...manualBody, recipient_role: 'DRIVER', recipient_user_id: 'DRV-INACTIVO' });
+
+    expect(uniformPart(inactive)).toEqual(uniformPart(missing));
+    expect(JSON.stringify(inactive.body)).not.toContain('example.invalid');
   });
 
   test('POST rechaza recipient_email o recipient_user_id en roles distintos de DRIVER', async () => {

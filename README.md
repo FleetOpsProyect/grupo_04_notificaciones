@@ -179,8 +179,12 @@ interrumpida sigue notificando al empleado con `employee_email` (guarda `recipie
 | `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto             |
 
 Para `recipient_role = DRIVER`, `POST /notifications` exige `recipient_user_id` (driver_id) y resuelve el
-correo **solo** desde `driver_contacts`; sin correo resoluble responde `400` con
-`RECIPIENT_NOT_CONFIGURED`. `recipient_email` ya no se acepta en ningún rol: si se envía, responde
+correo **solo** desde `driver_contacts`; sin correo resoluble (contacto inexistente, inactivo o sin
+correo) responde `400` con un mensaje genérico y `errores[{campo: recipient_user_id, codigo:
+RECIPIENT_NOT_CONFIGURED}]`. La diferencia `201`/`400` revela si el conductor tiene contacto: es un
+efecto colateral aceptado (F6-05); el correo solo se muestra enmascarado, el rate limiting se delega
+al API Gateway y los rechazos se cuentan en `manual_notifications_rejected_total{reason}` y se
+registran con `correlation_id`, sin `driver_id` ni correo. `recipient_email` ya no se acepta en ningún rol: si se envía, responde
 `400` con `RECIPIENT_EMAIL_NOT_ALLOWED` y no se crea la notificación (corrección F7 de
 `STRIX-02/F6-01`). Los demás roles no aceptan `recipient_user_id`, y `EMPLOYEE` sigue rechazado.
 
@@ -266,7 +270,9 @@ test/
   conserva para auditoría.
 - `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
   y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
-  no expone la antigüedad del mensaje más antiguo.
+  no expone la antigüedad del mensaje más antiguo. `manual_notifications_rejected_total{reason}`
+  (`RECIPIENT_NOT_CONFIGURED`, `RECIPIENT_EMAIL_NOT_ALLOWED`) permite alertar sobre enumeración de
+  contactos o intentos de elegir el destino del correo.
 - El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
   respuestas y no viaja en los eventos propios ni en la outbox.
 - Los contratos de varios eventos siguen pendientes. Los handlers toleran campos opcionales y los

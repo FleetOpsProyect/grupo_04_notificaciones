@@ -18,6 +18,7 @@ const createCreateManualNotificationUseCase = ({
   recipientDirectory,
   clock,
   metrics,
+  logger,
   idGenerator = randomUUID,
 }) => {
   const resolveWithSource = async (role, notification) => {
@@ -28,6 +29,14 @@ const createCreateManualNotificationUseCase = ({
     return { email, source: null };
   };
 
+  // F6-05: los rechazos por destinatario se cuentan y registran sin PII (ni driver_id ni correo)
+  // para detectar enumeración; el correlation_id permite cruzarlos con los logs del gateway.
+  const rejectRecipient = (reason, message, campo, correlationId) => {
+    metrics?.manualNotificationsRejected?.inc({ reason });
+    logger?.warn({ reason, correlation_id: correlationId }, 'Notificación manual rechazada');
+    return new InvalidDataError(message, [{ campo, codigo: reason }]);
+  };
+
   return async function createManualNotification(input) {
     if (input.recipient_role === RecipientRole.EMPLOYEE) {
       throw new InvalidDataError('El POST manual no admite el rol EMPLOYEE');
@@ -35,9 +44,12 @@ const createCreateManualNotificationUseCase = ({
 
     // STRIX-02/F6-01: el destino nunca lo elige el llamante; se resuelve desde el directorio.
     if (input.recipient_email !== undefined && input.recipient_email !== null) {
-      throw new InvalidDataError('recipient_email no se admite en la creación manual', [
-        { campo: 'recipient_email', codigo: 'RECIPIENT_EMAIL_NOT_ALLOWED' },
-      ]);
+      throw rejectRecipient(
+        'RECIPIENT_EMAIL_NOT_ALLOWED',
+        'recipient_email no se admite en la creación manual',
+        'recipient_email',
+        input.correlation_id,
+      );
     }
 
     if (
@@ -66,10 +78,14 @@ const createCreateManualNotificationUseCase = ({
         recipient_user_id: recipientUserId,
         recipient_email: null,
       });
+      // Mismo mensaje genérico para contacto inexistente, inactivo o sin correo (F6-05).
       if (!resolution.email) {
-        throw new InvalidDataError('No hay correo configurado para el conductor', [
-          { campo: 'recipient_email', codigo: 'RECIPIENT_NOT_CONFIGURED' },
-        ]);
+        throw rejectRecipient(
+          'RECIPIENT_NOT_CONFIGURED',
+          'No fue posible resolver el destinatario',
+          'recipient_user_id',
+          input.correlation_id,
+        );
       }
       recipientEmail = resolution.email;
       recipientEmailSource = resolution.source ?? RecipientEmailSource.FIRESTORE_DRIVER;

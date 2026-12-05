@@ -38,9 +38,13 @@ paths:
         '400':
           description: >-
             Datos inválidos. Para recipient_role=DRIVER, recipient_user_id es obligatorio
-            y el correo se resuelve únicamente desde driver_contacts; si no se resuelve,
-            responde INVALID_DATA con errores[{ campo: recipient_email, codigo:
-            RECIPIENT_NOT_CONFIGURED }]. recipient_email no se acepta en ningún rol: si se
+            y el correo se resuelve únicamente desde driver_contacts; si no se resuelve
+            (contacto inexistente, inactivo o sin correo), responde INVALID_DATA con el
+            mensaje genérico "No fue posible resolver el destinatario" y errores[{ campo:
+            recipient_user_id, codigo: RECIPIENT_NOT_CONFIGURED }]. La diferencia entre
+            201 y este 400 revela si el conductor tiene contacto configurado: es un efecto
+            colateral aceptado (F6-05); el rate limiting se delega al API Gateway y los
+            rechazos se cuentan en manual_notifications_rejected_total. recipient_email no se acepta en ningún rol: si se
             envía, responde INVALID_DATA con errores[{ campo: recipient_email, codigo:
             RECIPIENT_EMAIL_NOT_ALLOWED }] y no se crea la notificación. Para roles
             distintos de DRIVER, recipient_user_id no se acepta (VALUE_NOT_ALLOWED).
