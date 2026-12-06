@@ -80,6 +80,13 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     registers: [registry],
   });
 
+  const manualNotificationsRejected = new client.Counter({
+    name: 'manual_notifications_rejected_total',
+    help: 'Notificaciones manuales rechazadas por motivo de destinatario (detección de enumeración)',
+    labelNames: ['reason'],
+    registers: [registry],
+  });
+
   const setCircuitBreakerState = (state) => {
     for (const value of ['closed', 'halfOpen', 'open']) {
       circuitBreakerState.set({ state: value }, value === state ? 1 : 0);
@@ -111,6 +118,7 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     outboxPending,
     notificationsCreatedByEvent,
     outboxDead,
+    manualNotificationsRejected,
     middleware,
     contentType: registry.contentType,
     render: () => registry.metrics(),

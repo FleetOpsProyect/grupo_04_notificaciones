@@ -1,21 +1,8 @@
-const { DomainError, ServiceUnavailableError } = require('../../../domain/errors');
+const { guardFirestore: guard } = require('./firestore-errors');
 const {
   notificationRecipientToDocument,
   documentToNotificationRecipient,
 } = require('./mappers/notification-recipient.mapper');
-
-const guard = async (operation) => {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof DomainError) {
-      throw error;
-    }
-    const wrapped = new ServiceUnavailableError('Firestore no está disponible');
-    wrapped.cause = error;
-    throw wrapped;
-  }
-};
 
 const createNotificationRecipientFirestoreRepository = (db) => {
   const collection = db.collection('notification_recipients');

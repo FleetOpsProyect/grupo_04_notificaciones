@@ -50,6 +50,7 @@ const createTestMetrics = () => ({
   dlqMessages: { inc: jest.fn() },
   notificationsCreatedByEvent: { inc: jest.fn() },
   outboxDead: { inc: jest.fn() },
+  manualNotificationsRejected: { inc: jest.fn() },
   setCircuitBreakerState: jest.fn(),
 });
 
@@ -97,6 +98,7 @@ const createTestContext = ({
     recipientDirectory,
     clock,
     metrics,
+    logger,
     idGenerator,
   });
   const getNotificationStatus = createGetNotificationStatusUseCase({

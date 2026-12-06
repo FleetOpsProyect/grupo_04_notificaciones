@@ -1,16 +1,5 @@
-const { DomainError, ServiceUnavailableError } = require('../../../domain/errors');
+const { guardFirestore: guard } = require('./firestore-errors');
 const { alertToDocument, documentToAlert, toTimestamp } = require('./mappers/alert.mapper');
-
-const guard = async (operation) => {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof DomainError) {
-      throw error;
-    }
-    throw new ServiceUnavailableError('Firestore no está disponible');
-  }
-};
 
 const createAlertFirestoreRepository = (db, transaction = null) => {
   const collection = db.collection('alerts');

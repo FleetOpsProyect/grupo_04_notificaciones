@@ -102,6 +102,22 @@ describe('Ciclo de vida del contenedor', () => {
     await container.stop();
   });
 
+  test('el remitente de correo aplica la política de destinatarios', async () => {
+    const container = createContainer(buildConfig());
+
+    await expect(
+      container.emailSender.send({
+        to: 'destino-elegido@example.invalid',
+        subject: 'Asunto',
+        text: 'Cuerpo',
+        notificationId: 'notif-1',
+        recipientEmailSource: 'MANUAL',
+      }),
+    ).rejects.toMatchObject({ code: 'RECIPIENT_NOT_ALLOWED', transient: false });
+
+    await container.stop();
+  });
+
   test('no arranca dos veces y el cierre es idempotente', async () => {
     const container = createContainer(buildConfig());
 

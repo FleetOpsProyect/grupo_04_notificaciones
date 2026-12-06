@@ -59,13 +59,15 @@ El smoke no debe ejecutarse en CI ni con credenciales reales en el repositorio.
 
 ### Integración SQS/SNS con LocalStack
 
-La suite de integración usa Amazon SQS FIFO y SNS en LocalStack.
+La suite de integración usa Amazon SQS estándar y SNS en LocalStack.
 
 ```bash
 docker compose -f docker-compose.localstack.yml up -d
 npm run sqs:setup:localstack
 npm run test:integration
 ```
+
+`sqs:setup:localstack` crea recursos estándar. Si el `.env` local apunta a URLs de una ejecución anterior a V1.6, regenérelo con los recursos nuevos antes de ejecutar las pruebas: esas URLs ya no existen.
 
 `npm test` omite la suite de integración. Para ejecutarla se necesita LocalStack en `AWS_ENDPOINT_URL` (por defecto `http://127.0.0.1:4566`) y las variables `SQS_*` del `.env`.
 
@@ -106,7 +108,7 @@ Variables relevantes:
 | `PORT`                             | Puerto HTTP, `3000` por defecto                                                                     |
 | `FIREBASE_PROJECT_ID`              | Proyecto Firestore                                                                                  |
 | `FIRESTORE_EMULATOR_HOST`          | Emulador local de Firestore                                                                         |
-| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas FIFO del servicio                                                                             |
+| `SQS_QUEUE_URL`, `SQS_DLQ_URL`     | Colas SQS estándar del servicio                                                                     |
 | `SQS_MAX_RECEIVE_COUNT`            | Recepciones antes de DLQ, `4` por defecto                                                           |
 | `EVENT_SOURCE_ALLOWLIST`           | Allowlist opcional de `source`; vacía = deshabilitada                                               |
 | `SNS_NOTIFICATION_TOPIC_ARN`       | Topic SNS propio para eventos `notification_*`                                                      |
@@ -117,6 +119,7 @@ Variables relevantes:
 | `EMAIL_FROM`                       | Remitente; para Gmail debe ser igual a `SMTP_USER`                                                  |
 | `EMAIL_RETRY_DELAYS_MS`            | Backoff de correo, por defecto `30000,120000,600000`                                                |
 | `EMAIL_CB_FAILURE_THRESHOLD`       | Fallos para abrir el Circuit Breaker, `5` por defecto                                               |
+| `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Allowlist opcional de dominios de destino; vacía = solo se rechazan destinos de origen `MANUAL`     |
 | `CONSUMER_RETRY_DELAYS_MS`         | Esperas del consumidor, por defecto `2000,10000,30000`                                              |
 | `DISPATCH_INTERVAL_MS`             | Frecuencia del scheduler, `10000` por defecto                                                       |
 | `OUTBOX_POLL_INTERVAL_MS`          | Frecuencia del publicador Outbox, `2000` por defecto                                                |
@@ -176,11 +179,21 @@ interrumpida sigue notificando al empleado con `employee_email` (guarda `recipie
 | `GET`  | `/api-docs`                          | Swagger UI si `ENABLE_SWAGGER=true`; deshabilitado por defecto             |
 
 Para `recipient_role = DRIVER`, `POST /notifications` exige `recipient_user_id` (driver_id) y resuelve el
-correo de `recipient_email` o de `driver_contacts`; sin correo resoluble responde `400` con
-`RECIPIENT_NOT_CONFIGURED`. Los demás roles no aceptan `recipient_user_id` ni `recipient_email`, y
-`EMPLOYEE` sigue rechazado.
+correo **solo** desde `driver_contacts`; sin correo resoluble (contacto inexistente, inactivo o sin
+correo) responde `400` con un mensaje genérico y `errores[{campo: recipient_user_id, codigo:
+RECIPIENT_NOT_CONFIGURED}]`. La diferencia `201`/`400` revela si el conductor tiene contacto: es un
+efecto colateral aceptado (F6-05); el correo solo se muestra enmascarado, el rate limiting se delega
+al API Gateway y los rechazos se cuentan en `manual_notifications_rejected_total{reason}` y se
+registran con `correlation_id`, sin `driver_id` ni correo. `recipient_email` ya no se acepta en ningún rol: si se envía, responde
+`400` con `RECIPIENT_EMAIL_NOT_ALLOWED` y no se crea la notificación (corrección F7 de
+`STRIX-02/F6-01`). Los demás roles no aceptan `recipient_user_id`, y `EMPLOYEE` sigue rechazado.
 
-Contrato completo: `openapi/notification-service.yaml`.
+Como defensa en profundidad, el puerto de correo aplica una política de destinatarios: sin
+`EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` rechaza los destinos de origen `MANUAL` (notificaciones heredadas
+con correo elegido por el llamante) y, si la allowlist se configura, solo entrega a sus dominios. El
+rechazo es permanente: la notificación queda `FAILED` con `RECIPIENT_NOT_ALLOWED`.
+
+Contrato completo: `openapi/notification-service.yaml` (v1.4.0).
 
 ## Flujo principal
 
@@ -208,7 +221,7 @@ npm run test:coverage     # cobertura del núcleo
 npm run lint              # ESLint
 npm run format:check      # Prettier
 npm run openapi:validate  # Swagger Parser
-npm run sqs:setup:localstack # Crea colas FIFO y topic SNS en LocalStack
+npm run sqs:setup:localstack # Crea colas y topic SNS estándar en LocalStack
 npm run sqs:publish          # Publica un evento de prueba
 npm run firestore:event   # Inspecciona un evento procesado
 npm run firestore:cleanup # Elimina datos de un evento de prueba
@@ -242,6 +255,11 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
+  UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
+  100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
+  por Firestore (`INVALID_ARGUMENT`) responde `400`. `503` queda reservado para fallos de
+  disponibilidad.
 - `notification_recipients` y `driver_contacts` se administran por consola de Firestore (sin endpoint
   administrativo por ahora); la edición por consola no deja auditoría fuerte de identidad. Las reglas de
   Firestore (`firestore.rules`) bloquean el acceso de clientes a ambas colecciones y no restringen el
@@ -252,7 +270,9 @@ test/
   conserva para auditoría.
 - `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
   y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
-  no expone la antigüedad del mensaje más antiguo.
+  no expone la antigüedad del mensaje más antiguo. `manual_notifications_rejected_total{reason}`
+  (`RECIPIENT_NOT_CONFIGURED`, `RECIPIENT_EMAIL_NOT_ALLOWED`) permite alertar sobre enumeración de
+  contactos o intentos de elegir el destino del correo.
 - El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
   respuestas y no viaja en los eventos propios ni en la outbox.
 - Los contratos de varios eventos siguen pendientes. Los handlers toleran campos opcionales y los
@@ -343,9 +363,10 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Índice documental: `docs/README.md`
 - Estado actual: `docs/estado/estado-actual.md`
 - Backlog: `docs/estado/backlog.md`
-- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.5.md`
-- DAS vigente: `docs/fuentes/G04_DAS_Notificaciones_V1.5.docx` (con `das_v15.txt` y `G04_DAS_Notificaciones_V1.5.pdf` como derivados)
-- Product Backlog vigente: `docs/fuentes/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7.xlsx`
+- Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.6.md`
+- DAS V1.6 (vigente para contratos/API desde el 2026-12-05; broker SNS/SQS estándar): `docs/fuentes/G04_DAS_Notificaciones_V1.6.docx` (con `das_v16.txt` y `G04_DAS_Notificaciones_V1.6.pdf` como derivados). La arquitectura V1.6 describe la implementación vigente.
+- V1.5 FIFO y V1.5 Estándar (históricas, no normativas): `docs/archive/V1.5/` con los sufijos `_FIFO` y `_Estandar` (`G04_DAS_Notificaciones_V1.5_FIFO.docx/pdf`, `G04_DAS_Notificaciones_V1.5_Estandar.docx/pdf`, `das_v15_FIFO.txt` y `das_v15_Estandar.txt`).
+- Product Backlog vigente: `docs/fuentes/G04_20261205_ProductBacklog_FleetOps_Notificaciones_V1.8.xlsx` (broker SNS/SQS estándar). La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`
