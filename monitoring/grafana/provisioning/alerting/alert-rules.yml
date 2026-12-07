@@ -347,7 +347,7 @@ groups:
         for: 10m
         annotations:
           summary: Queda menos del 15 % de disco en la raíz de la EC2
-          description: Revisar imágenes Docker sin uso, logs y el volumen de Prometheus (retención 15d/2GB).
+          description: Revisar imágenes Docker sin uso, logs y el volumen de Prometheus (retención 15d/1GB).
         labels:
           severity: critical
           service: notification-service

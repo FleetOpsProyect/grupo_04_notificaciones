@@ -5,9 +5,16 @@
 # en el Security Group (9090, 9100 y 3001 quedan cerrados). Grafana se consulta por túnel SSH.
 # La app publica /metrics en 127.0.0.1:3000 (Nginx lo bloquea al exterior).
 #
-# Uso en la EC2 (desde /opt/fleetops): ver monitoring/README.md.
-#   docker-compose -f docker-compose.monitoring.yml config
-#   docker-compose -f docker-compose.monitoring.yml up -d
+# Uso en la EC2 desde /opt/fleetops-monitoring (NO desde /opt/fleetops): ver monitoring/README.md.
+# El CD ejecuta `up -d --remove-orphans` en /opt/fleetops con el proyecto `fleetops`; si el
+# monitoreo usara ese proyecto, cada despliegue borraría estos contenedores como huérfanos.
+# Por eso se usa siempre el proyecto fleetops-monitoring:
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml config
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml up -d
+#
+# La EC2 es una t3.micro (913 MiB usables, ~335 MiB disponibles con la app). Los límites suman
+# 544 MiB y la guía pide 1 GiB de swap antes de instalar: con swap en el host, Docker deja que
+# cada contenedor use además swap hasta su mismo límite, en vez de quitarle memoria a la app.
 
 services:
   prometheus:
@@ -18,13 +25,13 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=15d'
-      - '--storage.tsdb.retention.size=2GB'
+      - '--storage.tsdb.retention.size=1GB'
       - '--web.listen-address=127.0.0.1:9090'
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     restart: unless-stopped
-    mem_limit: 384m
+    mem_limit: 256m
     cpus: 0.5
     logging:
       driver: json-file
@@ -43,7 +50,7 @@ services:
     volumes:
       - /:/host:ro,rslave
     restart: unless-stopped
-    mem_limit: 64m
+    mem_limit: 32m
     cpus: 0.2
     logging:
       driver: json-file
@@ -61,7 +68,8 @@ services:
       GF_SERVER_ROOT_URL: http://127.0.0.1:3001/
       GF_SECURITY_ADMIN_USER: admin
       # La contraseña vive fuera del repositorio y fuera de ./secrets (que la app monta):
-      # /opt/fleetops/monitoring-secrets/grafana_admin_password, legible solo por el usuario 472.
+      # /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password, legible solo por el
+      # usuario 472.
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
       GF_SECURITY_DISABLE_GRAVATAR: 'true'
       GF_AUTH_ANONYMOUS_ENABLED: 'false'
@@ -73,6 +81,9 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
       GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      # El runtime de Go no lee el límite del contenedor: así libera memoria antes de los 256m.
+      # Prometheus v3 ya lo calcula solo (auto-gomemlimit).
+      GOMEMLIMIT: 200MiB
     volumes:
       - ./monitoring-secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
