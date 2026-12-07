@@ -290,18 +290,18 @@ El CD se dispara con **push a `main`** (después del merge `develop → main`) o
 
 1. `verify`: `npm ci`, lint, formato, OpenAPI y cobertura.
 2. `build`: imagen Docker `linux/amd64` publicada en Docker Hub con tags `<sha>` y `latest`.
-3. `deploy`: copia `docker-compose.prod.yml` a `/opt/fleetops`, ejecuta `docker-compose pull/up` y verifica `/health` y `/ready` desde la propia instancia. Si falla, vuelve a la imagen anterior.
+3. `deploy`: copia `docker-compose.prod.yml` a `/opt/fleetops`, ejecuta `docker-compose pull/up` y verifica `/health` y `/ready` desde la propia instancia. El compose publica el contenedor solo en `127.0.0.1:3000`; Nginx es la entrada HTTPS. Si falla, vuelve a la imagen anterior.
 
 ### Secretos en GitHub
 
-| Secreto              | Valor                                |
-| -------------------- | ------------------------------------ |
-| `DOCKERHUB_USERNAME` | `camilom959`                         |
-| `DOCKERHUB_TOKEN`    | token con permiso de escritura       |
-| `EC2_HOST`           | IP o DNS **público** de la instancia |
-| `EC2_USER`           | `ec2-user`                           |
-| `EC2_SSH_KEY`        | contenido del `.pem`                 |
-| `EC2_PORT`           | opcional, `22` por defecto           |
+| Secreto              | Valor                                    |
+| -------------------- | ---------------------------------------- |
+| `DOCKERHUB_USERNAME` | `camilom959`                             |
+| `DOCKERHUB_TOKEN`    | token con permiso de escritura           |
+| `EC2_HOST`           | Elastic IP o DNS público de la instancia |
+| `EC2_USER`           | `ec2-user`                               |
+| `EC2_SSH_KEY`        | contenido del `.pem`                     |
+| `EC2_PORT`           | opcional, `22` por defecto               |
 
 El repositorio de Docker Hub es público, por lo que la EC2 no necesita `docker login`. La instancia usa el binario `docker-compose` (con guion), no el plugin `docker compose`.
 
@@ -340,10 +340,22 @@ aws ec2 associate-iam-instance-profile --instance-id <INSTANCE_ID>   --iam-insta
 
 La aplicación usa el rol de instancia; **no** configure `AWS_ACCESS_KEY_ID` ni `AWS_SECRET_ACCESS_KEY` en producción.
 
+### Proxy inverso y HTTPS
+
+La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cognito + roles) y llega al origen HTTPS `https://fleetops-notifications.duckdns.org`; Nginx termina TLS y reenvía a `http://127.0.0.1:3000`. El contenedor no se publica en todas las interfaces.
+
+- Nginx escucha `80` (redirección/ACME) y `443` (TLS con Let's Encrypt/Certbot).
+- API Gateway agrega el header `X-Gateway-Secret` en las integraciones de Notificaciones; Nginx responde `403` si falta o no coincide. Esto evita saltarse el Gateway llamando directo al dominio.
+- `/metrics` y `/api-docs` responden `404` por Nginx. `/health` y `/ready` también exigen el header; el smoke del CD no pasa por Nginx porque consulta `127.0.0.1:3000`.
+- El dominio DuckDNS es el origen del Gateway, no la URL pública que consume el frontend. La API pública sigue siendo el invoke URL de API Gateway.
+- Configuración versionada y pasos de instalación/rotación: [`deploy/nginx/README.md`](deploy/nginx/README.md) y [`deploy/nginx/notifications.conf`](deploy/nginx/notifications.conf).
+
 ### Security group
 
 - `22/tcp` desde GitHub Actions (o SSM en lugar de SSH).
-- `3000/tcp` solo desde el API Gateway, servicios internos y Prometheus.
+- `80/tcp` desde Internet para Certbot y la redirección a HTTPS.
+- `443/tcp` desde Internet para API Gateway y las verificaciones con header.
+- `3000/tcp` no se abre en el Security Group: el contenedor solo escucha en `127.0.0.1:3000` y Prometheus lo consulta por loopback.
 - Salida `443/tcp` hacia SQS, SNS, Firestore y Docker Hub; `587/tcp` o `465/tcp` hacia Gmail SMTP.
 
 ### Primer despliegue y rollback
@@ -351,7 +363,8 @@ La aplicación usa el rol de instancia; **no** configure `AWS_ACCESS_KEY_ID` ni 
 1. Abrir PR `develop → main` y mergear.
 2. Verificar la ejecución del workflow CD.
 3. Comprobar `docker-compose ps`, `/health` y `/ready` en la instancia.
-4. `.current_image` guarda el tag desplegado y `.previous_image` el anterior; el CD hace rollback automático si el smoke falla.
+4. Verificar que `docker port fleetops-notification-service` muestre `127.0.0.1:3000` y que el dominio HTTPS responda con el header del Gateway.
+5. `.current_image` guarda el tag desplegado y `.previous_image` el anterior; el CD hace rollback automático si el smoke falla.
 
 ## Contribución
 
