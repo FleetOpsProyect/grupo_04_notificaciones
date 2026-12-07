@@ -193,7 +193,7 @@ Como defensa en profundidad, el puerto de correo aplica una política de destina
 con correo elegido por el llamante) y, si la allowlist se configura, solo entrega a sus dominios. El
 rechazo es permanente: la notificación queda `FAILED` con `RECIPIENT_NOT_ALLOWED`.
 
-Contrato completo: `openapi/notification-service.yaml` (v1.4.0).
+Contrato completo: `openapi/notification-service.yaml` (v1.5.0).
 
 ## Flujo principal
 
@@ -247,10 +247,16 @@ test/
 ## Decisiones y límites conocidos
 
 - CommonJS, Node.js y Jest; sin transpilación.
-- Consultas de listado con filtros compuestos usan índices; si Firestore no puede resolver una
-  combinación, se ejecuta un fallback acotado a 500 documentos y se registra la combinación exacta
-  de filtros para guiar la creación del índice faltante.
-- El listado exige `page * size <= 10000`.
+- Consultas de listado con filtros compuestos usan índices; si falta el índice de una combinación
+  (`FAILED_PRECONDITION`), se ejecuta un fallback acotado a 500 documentos y se registra la
+  combinación exacta de filtros para guiar la creación del índice faltante. Si Firestore no está
+  disponible, el listado responde `503` sin intentar el fallback (F6-04).
+- El listado exige `page * size <= 10000`. Para páginas profundas conviene `cursor`: cada respuesta
+  trae `next_cursor` (o `null` si no hay más) y la página siguiente no usa offset, así que su costo
+  no crece con la profundidad (F6-02/F6-04).
+- Por listado se consultan la página, el total y solo los conteos del resumen que el filtro no
+  determina, en paralelo: 10 consultas sin filtros del resumen y 2 cuando se filtra por severidad,
+  estado de entrega y reconocimiento.
 - El índice `delivery_status + next_attempt_at` y el de outbox están creados y el flujo
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.

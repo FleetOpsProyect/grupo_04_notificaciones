@@ -5,6 +5,7 @@ const {
   DriverContactSource,
   SEVERITY_VALUES,
 } = require('../../src/domain/enums');
+const { compareListOrder, isAfterCursor } = require('../../src/application/shared/list-cursor');
 
 const createInMemoryState = () => ({
   alerts: new Map(),
@@ -96,7 +97,7 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
         }
       }
     },
-    async search({ filters = {}, page = 0, size = 20 }) {
+    async search({ filters = {}, page = 0, size = 20, after = null }) {
       const all = [...state.notifications.values()]
         .filter((item) => {
           if (filters.recipient_role && item.recipient_role !== filters.recipient_role) {
@@ -128,7 +129,7 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
           }
           return true;
         })
-        .sort((left, right) => right.created_at - left.created_at);
+        .sort(compareListOrder);
       const bySeverity = Object.fromEntries(SEVERITY_VALUES.map((value) => [value, 0]));
       const byDelivery = Object.fromEntries(DELIVERY_STATUS_VALUES.map((value) => [value, 0]));
       const byAcknowledgement = Object.fromEntries(
@@ -139,8 +140,12 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
         byDelivery[item.delivery_status] += 1;
         byAcknowledgement[item.acknowledgement_status] += 1;
       }
+      const remaining = after
+        ? all.filter((item) => isAfterCursor(item, after))
+        : all.slice(page * size);
       return {
-        items: all.slice(page * size, page * size + size),
+        items: remaining.slice(0, size),
+        has_more: remaining.length > size,
         total: all.length,
         summary: {
           by_severity: bySeverity,

@@ -7,6 +7,7 @@ const {
 } = require('../../../../domain/enums');
 const { InvalidDataError, InvalidParametersError } = require('../../../../domain/errors');
 const { isIsoDateTime } = require('../../../../application/shared/time');
+const { decodeListCursor } = require('../../../../application/shared/list-cursor');
 
 // F6-08: un surrogate UTF-16 no emparejado no se puede codificar en UTF-8 y Firestore lo rechazaba
 // como fallo de dependencia (503). Se valida antes de llegar al repositorio.
@@ -39,6 +40,8 @@ const dateFilter = z
   .refine(isIsoDateTime, 'La fecha debe ser ISO 8601 date-time con hora y offset');
 
 const MAX_LIST_OFFSET = 10000;
+const INVALID_CURSOR = 'INVALID_CURSOR';
+const CURSOR_WITH_PAGE = 'CURSOR_WITH_PAGE';
 
 const listQuerySchema = z
   .object({
@@ -60,8 +63,24 @@ const listQuerySchema = z
       (value) => (value === undefined || value === '' ? 20 : Number(value)),
       z.number().int().min(1).max(100),
     ),
+    // F6-02/F6-04: paginación por cursor; `next_cursor` de la respuesta anterior.
+    cursor: z
+      .string()
+      .refine((value) => decodeListCursor(value) !== null, {
+        message: 'cursor no es válido',
+        params: { codigo: INVALID_CURSOR },
+      })
+      .optional(),
   })
   .superRefine((value, context) => {
+    if (value.cursor !== undefined && value.page !== 0) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cursor'],
+        message: 'cursor no se combina con page',
+        params: { codigo: CURSOR_WITH_PAGE },
+      });
+    }
     if (value.page * value.size > MAX_LIST_OFFSET) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -96,6 +115,8 @@ module.exports = {
   notificationIdSchema,
   listQuerySchema,
   MAX_LIST_OFFSET,
+  INVALID_CURSOR,
+  CURSOR_WITH_PAGE,
   parseBody,
   parseParameters,
 };
