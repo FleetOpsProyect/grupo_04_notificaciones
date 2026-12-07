@@ -85,7 +85,15 @@ services:
       # Prometheus v3 ya lo calcula solo (auto-gomemlimit).
       GOMEMLIMIT: 200MiB
     volumes:
-      - ./monitoring-secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro
+      # Sintaxis larga sin create_host_path: si el archivo no existe, `up` falla con
+      # "bind source path does not exist". Con la sintaxis corta Docker crearía una carpeta
+      # vacía con ese nombre y Grafana arrancaría con la contraseña por defecto (admin/admin).
+      - type: bind
+        source: ./monitoring-secrets/grafana_admin_password
+        target: /run/secrets/grafana_admin_password
+        read_only: true
+        bind:
+          create_host_path: false
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana

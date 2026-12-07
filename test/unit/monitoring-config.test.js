@@ -100,9 +100,20 @@ describe('monitoreo: red y seguridad (Persona 3)', () => {
     expect(environment.GF_SECURITY_ADMIN_PASSWORD__FILE).toBe(
       '/run/secrets/grafana_admin_password',
     );
-    expect(volumes).toContain(
-      './monitoring-secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro',
+    // Sintaxis larga sin create_host_path: si el archivo falta, `up` falla en vez de que Docker
+    // cree una carpeta vacía con ese nombre y Grafana arranque con la contraseña por defecto.
+    const secretMounts = volumes.filter((volume) =>
+      JSON.stringify(volume).includes('grafana_admin_password'),
     );
+    expect(secretMounts).toEqual([
+      {
+        type: 'bind',
+        source: './monitoring-secrets/grafana_admin_password',
+        target: '/run/secrets/grafana_admin_password',
+        read_only: true,
+        bind: { create_host_path: false },
+      },
+    ]);
   });
 
   test('limita memoria y retención para no afectar a la app en la misma EC2', () => {
@@ -282,5 +293,87 @@ describe('monitoreo: EC2 t3.micro (Persona 3)', () => {
   test('verify.sh comprueba el swap y la memoria disponible', () => {
     expect(verifyScript).toContain('SwapTotal');
     expect(verifyScript).toContain('MemAvailable');
+  });
+});
+
+describe('monitoreo: secreto de Grafana (Persona 3)', () => {
+  // En la primera instalación el archivo de la contraseña no existía al hacer `up -d`: Docker creó
+  // una carpeta con ese nombre y Grafana arrancó con admin/admin sin que verify.sh lo notara.
+  const guide = readText('monitoring/README.md');
+  const verifyScript = readText('monitoring/verify.sh');
+  const secret = '/opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password';
+
+  test('verify.sh comprueba que el secreto montado sea un archivo con contenido', () => {
+    expect(verifyScript).toContain(
+      'docker exec fleetops-grafana test -s /run/secrets/grafana_admin_password',
+    );
+  });
+
+  test('verify.sh comprueba que Grafana rechace admin/admin', () => {
+    expect(verifyScript).toContain('admin:admin');
+    expect(verifyScript).toMatch(/= '401'/);
+  });
+
+  test('la guía crea la contraseña en un solo comando y la comprueba antes de levantar', () => {
+    const step3 = guide.slice(
+      guide.indexOf('3. **Crear la contraseña'),
+      guide.indexOf('4. **Validar'),
+    );
+    expect(step3).toContain(`sudo test -s ${secret}`);
+    expect(
+      step3
+        .match(/```bash\n([\s\S]*?)```/)[1]
+        .trim()
+        .split('\n').length,
+    ).toBe(1);
+  });
+
+  test('la guía explica cómo recuperarse si Docker creó una carpeta en lugar del archivo', () => {
+    expect(guide).toContain(`sudo rmdir ${secret}`);
+    expect(guide).toContain('docker volume rm fleetops-monitoring_grafana-data');
+  });
+});
+
+describe('monitoreo: guía de acceso a Prometheus y Grafana (Persona 3)', () => {
+  const accessPath = path.join(ROOT, 'monitoring', 'ACCESO.md');
+  const access = fs.existsSync(accessPath) ? fs.readFileSync(accessPath, 'utf8') : '';
+  const sshCommands = access.match(/^\s*ssh .*$/gm) ?? [];
+  const promqlExamples = [...access.matchAll(/```promql\n([\s\S]*?)```/g)].map((m) => m[1]);
+
+  test('existe y está enlazada desde la guía de monitoreo y el README principal', () => {
+    expect(access.length).toBeGreaterThan(0);
+    expect(readText('monitoring/README.md')).toContain('(ACCESO.md)');
+    expect(readText('README.md')).toContain('(monitoring/ACCESO.md)');
+  });
+
+  test('abre túneles a Grafana (3001) y Prometheus (9090) solo hacia loopback', () => {
+    expect(access).toContain('-L 3001:127.0.0.1:3001');
+    expect(access).toContain('-L 9090:127.0.0.1:9090');
+    // Sin dirección delante del primer puerto, el túnel escucha solo en el equipo local.
+    for (const forward of access.match(/-L [^\s`]+/g) ?? []) {
+      expect(forward).toMatch(/^-L [^:]+:127\.0\.0\.1:[^:]+$/);
+    }
+    expect(access).not.toMatch(/0\.0\.0\.0:\d+:127/);
+    expect(sshCommands.some((command) => / -g( |$)/.test(command))).toBe(false);
+  });
+
+  test('cada comando ssh usa ec2-user, la llave fuera del repositorio y la Elastic IP', () => {
+    expect(sshCommands.length).toBeGreaterThanOrEqual(4);
+    for (const command of sshCommands) {
+      expect(command).toMatch(/-i "?(\$env:USERPROFILE\\.ssh|~\/\.ssh)/);
+      expect(command).toContain('ec2-user@3.136.91.254');
+    }
+  });
+
+  test('obtiene la contraseña de Grafana sin mostrarla y protege la llave en Windows', () => {
+    expect(access).toContain('| Set-Clipboard');
+    expect(access).toContain('icacls');
+  });
+
+  test('los ejemplos de PromQL solo usan métricas que existen', async () => {
+    const known = await knownMetricNames();
+    const used = promqlExamples.flatMap((example) => metricNamesIn(example));
+    expect(promqlExamples.length).toBeGreaterThanOrEqual(5);
+    expect(used.filter((name) => !known.has(name))).toEqual([]);
   });
 });

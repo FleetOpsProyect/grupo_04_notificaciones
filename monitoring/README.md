@@ -123,16 +123,18 @@ Los comandos se ejecutan en la EC2 con el usuario `ec2-user`, dentro de `/opt/fl
    No copiar estos archivos a `/opt/fleetops`: ese directorio es del CD.
 
 3. **Crear la contraseña de administrador de Grafana** fuera del repositorio y fuera de
-   `./secrets` (que monta la app). Grafana corre con el usuario `472`:
+   `./secrets` (que monta la app). Grafana corre con el usuario `472`. Es **un solo comando a
+   propósito**: si se pega por partes y algún paso no corre, el archivo no queda creado y
+   Grafana arrancaría sin contraseña propia. No sobrescribe una contraseña existente:
 
    ```bash
-   sudo install -d -m 0750 -o 472 -g 472 /opt/fleetops-monitoring/monitoring-secrets
-   openssl rand -base64 24 | tr -d '\n' | sudo tee /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password >/dev/null
-   sudo chown 472:472 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password
-   sudo chmod 0400 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password
+   if sudo test -e /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password; then echo "Ya existe grafana_admin_password: no se sobrescribe"; else sudo install -d -m 0750 -o 472 -g 472 /opt/fleetops-monitoring/monitoring-secrets && openssl rand -base64 24 | tr -d '\n' | sudo tee /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password >/dev/null && sudo chown 472:472 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password && sudo chmod 0400 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password && sudo test -s /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password && echo "contraseña OK"; fi
    ```
 
-   Guardar la contraseña en el gestor del equipo (`sudo cat` del archivo). No pegarla en chats ni
+   Debe terminar con `contraseña OK`; si no, no seguir. `monitoring-secrets` queda en `0750` y
+   con dueño `472`, así que `ec2-user` no puede entrar: para revisarlo hace falta `sudo`
+   (`sudo ls -l /opt/fleetops-monitoring/monitoring-secrets/`). Para copiar la contraseña al
+   gestor del equipo sin mostrarla en pantalla, ver [ACCESO.md](ACCESO.md). No pegarla en chats ni
    en documentación.
 
 4. **Validar la configuración** antes de levantar:
@@ -152,28 +154,58 @@ Los comandos se ejecutan en la EC2 con el usuario `ec2-user`, dentro de `/opt/fl
    docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml ps
    ```
 
-6. **Verificar** (debe terminar con todo `OK`):
+   Si falla con `bind source path does not exist` para `grafana_admin_password`, falta el paso 3:
+   el compose no deja que Docker invente una carpeta en su lugar.
+
+6. **Verificar** (debe terminar con todo `OK`, incluido `Grafana rechaza admin/admin`):
 
    ```bash
    bash monitoring/verify.sh
    ```
 
-## Acceso a Grafana por túnel SSH
+   `verify.sh` hace un intento de login con `admin`/`admin` para comprobar que no funcione. No
+   correrlo en bucle: Grafana puede bloquear el login de `admin` unos minutos tras varios
+   intentos fallidos seguidos.
 
-Desde tu equipo (usa el puerto `22`, que ya está abierto):
+### Si Grafana arrancó sin el archivo de la contraseña
+
+Pasa si el monitoreo se levantó con una versión anterior del compose antes del paso 3: Docker
+creó una **carpeta** vacía llamada `grafana_admin_password` y Grafana arrancó con `admin`/`admin`.
+Se nota porque `sudo ls -l /opt/fleetops-monitoring/monitoring-secrets/` muestra una `d` al
+inicio de la línea y `verify.sh` marca `FALLO` en el secreto o en `admin/admin`.
+
+Grafana fija la contraseña de `admin` solo al crear su base de datos, así que hay que borrar el
+contenedor y su volumen (el dashboard y las alertas vuelven a cargarse desde los archivos; solo se
+pierde lo creado a mano en la interfaz):
 
 ```bash
-ssh -i <llave.pem> -N -L 3001:127.0.0.1:3001 ec2-user@<IP_EC2>
+cd /opt/fleetops-monitoring
+docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml rm -sf grafana
+docker volume rm fleetops-monitoring_grafana-data
+sudo rmdir /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password
 ```
 
-Abrir `http://127.0.0.1:3001`, entrar como `admin` con la contraseña del paso 3 y revisar:
+Después repetir el paso 3, levantar solo Grafana y verificar:
+
+```bash
+docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml up -d grafana
+bash monitoring/verify.sh
+```
+
+## Acceso a Grafana y Prometheus
+
+Se entra por túnel SSH desde tu equipo, por el puerto `22` que ya está abierto. La guía paso a
+paso (preparar la llave en Windows, copiar la contraseña sin mostrarla, abrir los túneles, qué
+revisar en Grafana y en Prometheus, consultas de ejemplo y problemas comunes) está en
+[ACCESO.md](ACCESO.md).
+
+Revisión rápida después de instalar:
 
 - `Connections > Data sources > Prometheus`: `Save & test` responde OK.
 - `Dashboards > FleetOps > FleetOps — Notificaciones`: paneles con datos.
 - `Alerting > Alert rules > FleetOps`: las 8 alertas en estado `Normal` (o `Firing` si aplica).
-
-Para ver Prometheus (opcional): `ssh -N -L 9090:127.0.0.1:9090 ...` y abrir
-`http://127.0.0.1:9090/targets`; `notification-service`, `node` y `prometheus` deben estar `UP`.
+- Prometheus, en `http://127.0.0.1:9090/targets`: `notification-service`, `node` y `prometheus`
+  en `UP`.
 
 ## Alertas
 
