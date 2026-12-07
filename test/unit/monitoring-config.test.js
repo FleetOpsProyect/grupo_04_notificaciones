@@ -107,12 +107,12 @@ describe('monitoreo: red y seguridad (Persona 3)', () => {
 
   test('limita memoria y retención para no afectar a la app en la misma EC2', () => {
     for (const [, service] of services) {
-      expect(service.mem_limit).toEqual(expect.any(String));
+      expect(service.mem_limit).toMatch(/^\d+m$/);
     }
     expect(compose.services.prometheus.command).toEqual(
       expect.arrayContaining([
         '--storage.tsdb.retention.time=15d',
-        '--storage.tsdb.retention.size=2GB',
+        '--storage.tsdb.retention.size=1GB',
       ]),
     );
   });
@@ -238,5 +238,49 @@ describe('monitoreo: convivencia con el CD (Persona 3)', () => {
       expect(verifyScript).toContain(container);
       expect(compose.services[container.replace('fleetops-', '')].container_name).toBe(container);
     }
+  });
+});
+
+describe('monitoreo: EC2 t3.micro (Persona 3)', () => {
+  // La EC2 es una t3.micro: 913 MiB usables y ~335 MiB disponibles con la app, sin swap. El
+  // monitoreo debe caber con límites bajos y swap, sin dejar a la app sin memoria.
+  const guide = readText('monitoring/README.md');
+  const verifyScript = readText('monitoring/verify.sh');
+  const mebibytes = (limit) => Number.parseInt(limit, 10);
+
+  test('los límites de memoria suman como máximo 544 MiB', () => {
+    expect(mebibytes(compose.services.prometheus.mem_limit)).toBeLessThanOrEqual(256);
+    expect(mebibytes(compose.services.grafana.mem_limit)).toBeLessThanOrEqual(256);
+    expect(mebibytes(compose.services['node-exporter'].mem_limit)).toBeLessThanOrEqual(32);
+    const total = Object.values(compose.services).reduce(
+      (sum, service) => sum + mebibytes(service.mem_limit),
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(544);
+  });
+
+  test('Grafana libera memoria antes de llegar a su límite (GOMEMLIMIT)', () => {
+    const { environment, mem_limit: limit } = compose.services.grafana;
+    expect(environment.GOMEMLIMIT).toMatch(/^\d+MiB$/);
+    expect(mebibytes(environment.GOMEMLIMIT)).toBeLessThan(mebibytes(limit));
+  });
+
+  test('la guía crea un swap de 1 GiB persistente y explica cómo retirarlo', () => {
+    expect(guide).toContain('sudo dd if=/dev/zero of=/swapfile bs=1M count=1024');
+    expect(guide).toContain('sudo mkswap /swapfile');
+    expect(guide).toContain('sudo swapon /swapfile');
+    expect(guide).toContain('/swapfile swap swap defaults 0 0');
+    expect(guide).toContain('vm.swappiness=10');
+    expect(guide).toContain('sudo swapoff /swapfile');
+  });
+
+  test('la alerta de disco cita la retención real de Prometheus', () => {
+    const disk = alertRules.find((rule) => rule.title === 'Disco bajo en la EC2');
+    expect(disk.annotations.description).toContain('15d/1GB');
+  });
+
+  test('verify.sh comprueba el swap y la memoria disponible', () => {
+    expect(verifyScript).toContain('SwapTotal');
+    expect(verifyScript).toContain('MemAvailable');
   });
 });

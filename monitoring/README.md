@@ -27,6 +27,10 @@ EC2 (misma instancia)
 - Para instalarlo **no hace falta pasar nada a `main`**: el CD no despliega el monitoreo. Solo
   necesita la app que ya corre en la EC2 con `/metrics` en `127.0.0.1:3000`. Se recomienda copiar
   los archivos después de mergear el PR en `develop`, para instalar lo revisado.
+- En la EC2 ya corren `cadvisor` (`18080`) y `node-exporter` (`19100`), levantados con `docker run`
+  fuera de este compose (revisado el 2026-12-06). El Security Group los bloquea desde Internet y no
+  usan los puertos de este monitoreo. Esta guía no los toca: antes de retirarlos, confirmar con el
+  equipo quién los usa.
 
 ## Archivos
 
@@ -45,22 +49,64 @@ estén fijadas y que cada métrica del dashboard y de las alertas exista en la a
 
 ## Recursos
 
-Límites por contenedor: Prometheus `384m` y `0.5` CPU, Grafana `256m` y `0.5` CPU, node_exporter
-`64m` y `0.2` CPU. Prometheus retiene `15d` con tope de `2GB` en disco. Antes de instalar,
-confirmar que la EC2 tiene al menos ~700 MiB de memoria libre y ~3 GB de disco (`free -m`, `df -h /`).
-Si no alcanza, no instalar: hace falta una instancia más grande o reducir los límites.
+La EC2 es una `t3.micro`: 913 MiB usables y, con la app corriendo, ~335 MiB disponibles y sin swap
+(medido el 2026-12-06). Por eso:
+
+- Límites por contenedor: Prometheus `256m` y `0.5` CPU, Grafana `256m` y `0.5` CPU, node_exporter
+  `32m` y `0.2` CPU (544 MiB en total). En uso real se esperan ~200–300 MiB entre los tres.
+- Grafana lleva `GOMEMLIMIT=200MiB` para liberar memoria antes de su límite; Prometheus v3 lo
+  calcula solo.
+- Prometheus retiene `15d` con tope de `1GB` en disco.
+- **Antes de instalar hay que crear 1 GiB de swap** (sección siguiente). Sin swap, si la memoria se
+  agota el kernel mata el proceso más grande, que es la app. Con swap, Docker deja que cada
+  contenedor del monitoreo use además swap hasta su propio límite.
+
+Disco: con el swap (1 GiB), las imágenes (~1 GB) y el tope de Prometheus (1 GB), deben quedar más
+de ~1,5 GB libres en `/` para no disparar la alerta de disco (< 15 %). Comprobar con `df -h /`.
+
+### Swap de 1 GiB (requisito en la t3.micro)
+
+Se hace una sola vez, con la app corriendo y sin reiniciar nada. Comprobar primero que no hay swap
+(`swapon --show` vacío) y que hay al menos ~3 GB libres (`df -h /`):
+
+```bash
+sudo dd if=/dev/zero of=/swapfile bs=1M count=1024 status=progress
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile swap swap defaults 0 0' | sudo tee -a /etc/fstab
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/90-swappiness.conf
+sudo sysctl -p /etc/sysctl.d/90-swappiness.conf
+swapon --show && free -m
+```
+
+- `dd` en lugar de `fallocate`: el disco raíz es XFS y `swapon` puede rechazar archivos creados con
+  `fallocate`.
+- La línea de `/etc/fstab` mantiene el swap tras un reinicio.
+- `vm.swappiness=10` hace que el kernel use el swap solo bajo presión y no mueva memoria de la app
+  sin necesidad.
+
+Para retirarlo:
+
+```bash
+sudo swapoff /swapfile
+sudo sed -i '\|^/swapfile |d' /etc/fstab
+sudo rm /swapfile /etc/sysctl.d/90-swappiness.conf
+sudo sysctl vm.swappiness=60
+```
 
 ## Instalación en la EC2
 
 Los comandos se ejecutan en la EC2 con el usuario `ec2-user`, dentro de `/opt/fleetops-monitoring`
 (salvo el paso 2, que se hace desde tu equipo).
 
-1. **Verificar el estado actual y crear el directorio** (no toca la app):
+1. **Verificar el estado actual y crear el directorio** (no toca la app). `free -m` debe mostrar el
+   swap de la sección anterior; si no aparece, crearlo antes de seguir:
 
    ```bash
    docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'   # app healthy en 127.0.0.1:3000
    sudo ss -lntp | grep -E ':(22|80|443|3000|3001|9090|9100)\s'
-   free -m
+   free -m   # Swap: 1023 o similar
    df -h /
    curl -fsS http://127.0.0.1:3000/metrics | head -5
    sudo install -d -o ec2-user -g ec2-user /opt/fleetops-monitoring

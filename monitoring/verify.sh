@@ -40,6 +40,21 @@ else
   ko "targets de Prometheus UP ($up/$total)"
 fi
 
+# Memoria del host: en una t3.micro hace falta swap y la app debe conservar margen.
+mem_total="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+mem_available="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+swap_total="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)"
+if [ "$swap_total" -gt 0 ] || [ "$mem_total" -ge 1572864 ]; then
+  ok "swap activo ($((swap_total / 1024)) MiB) o memoria suficiente sin swap"
+else
+  ko "sin swap en una instancia de menos de 1,5 GiB (crear el swap de la guía)"
+fi
+if [ "$mem_available" -ge 102400 ]; then
+  ok "memoria disponible $((mem_available / 1024)) MiB (mínimo 100 MiB)"
+else
+  ko "memoria disponible $((mem_available / 1024)) MiB, por debajo de 100 MiB"
+fi
+
 # Ningún puerto del servicio ni del monitoreo debe escuchar fuera de loopback.
 exposed="$(ss -Hlnt | awk '{print $4}' | grep -E ':(3000|3001|9090|9100)$' |
   grep -vE '^(127\.0\.0\.1|\[::1\]):' || true)"
