@@ -282,7 +282,7 @@ describeSqs('consumidor SQS contra LocalStack', () => {
     expect(metrics.queueDepth.set).toHaveBeenCalledWith(1);
     expect(metrics.dlqDepth.set).toHaveBeenCalledWith(1);
     // AWS/LocalStack no exponen ApproximateAgeOfOldestMessage en GetQueueAttributes.
-    // La antigüedad real requiere CloudWatch (externo #3); aquí se valida el fallback.
+    // Sin lector de CloudWatch (CLOUDWATCH_QUEUE_AGE_ENABLED=false) se valida el fallback.
     expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'main' }, 0);
     expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'dlq' }, 0);
     expect(metrics.outboxPending.set).toHaveBeenCalledWith(3);

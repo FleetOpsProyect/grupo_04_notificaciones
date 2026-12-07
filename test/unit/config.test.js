@@ -21,9 +21,22 @@ describe('configuración', () => {
     expect(config.sqs.queueUrl).toBeNull();
     expect(config.outbox.retryDelaysMs).toEqual([5000, 30000, 120000]);
     expect(config.outbox.maxAttempts).toBe(4);
-    expect(config.metrics).toEqual({ refreshIntervalMs: 15000, queryTimeoutMs: 2000 });
+    expect(config.metrics).toEqual({
+      refreshIntervalMs: 15000,
+      queryTimeoutMs: 2000,
+      cloudWatchQueueAge: { enabled: false, intervalMs: 60000 },
+    });
     expect(config.recipients.MANAGEMENT).toBe('gerencia@example.invalid');
     expect(config.enableSwagger).toBe(false);
+  });
+
+  test('habilita la edad del mensaje más antiguo desde CloudWatch solo por variable', () => {
+    const config = loadConfig({
+      CLOUDWATCH_QUEUE_AGE_ENABLED: 'true',
+      CLOUDWATCH_QUEUE_AGE_INTERVAL_MS: '120000',
+    });
+    expect(config.metrics.cloudWatchQueueAge).toEqual({ enabled: true, intervalMs: 120000 });
+    expect(() => loadConfig({ CLOUDWATCH_QUEUE_AGE_INTERVAL_MS: '0' })).toThrow();
   });
 
   test('deriva OUTBOX_MAX_ATTEMPTS de los retardos y permite sobrescribirlo', () => {

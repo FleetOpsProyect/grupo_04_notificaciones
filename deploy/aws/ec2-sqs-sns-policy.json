@@ -24,6 +24,12 @@
       "Effect": "Allow",
       "Action": ["sns:Publish"],
       "Resource": "arn:aws:sns:us-east-2:020882464612:fleetops_notification_events"
+    },
+    {
+      "Sid": "ReadQueueAgeFromCloudWatch",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:GetMetricStatistics"],
+      "Resource": "*"
     }
   ]
 }

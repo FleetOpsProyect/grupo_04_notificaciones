@@ -58,7 +58,7 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
   });
   const oldestMessageAge = new client.Gauge({
     name: 'oldest_message_age_seconds',
-    help: 'Antigüedad del mensaje más antiguo por cola (mejor esfuerzo; 0 si el broker no expone el atributo)',
+    help: 'Antigüedad del mensaje más antiguo por cola (CloudWatch si CLOUDWATCH_QUEUE_AGE_ENABLED=true; si no, mejor esfuerzo con 0)',
     labelNames: ['queue'],
     registers: [registry],
   });
