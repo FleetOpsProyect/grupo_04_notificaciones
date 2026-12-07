@@ -5,9 +5,12 @@
 # en el Security Group (9090, 9100 y 3001 quedan cerrados). Grafana se consulta por túnel SSH.
 # La app publica /metrics en 127.0.0.1:3000 (Nginx lo bloquea al exterior).
 #
-# Uso en la EC2 (desde /opt/fleetops): ver monitoring/README.md.
-#   docker-compose -f docker-compose.monitoring.yml config
-#   docker-compose -f docker-compose.monitoring.yml up -d
+# Uso en la EC2 desde /opt/fleetops-monitoring (NO desde /opt/fleetops): ver monitoring/README.md.
+# El CD ejecuta `up -d --remove-orphans` en /opt/fleetops con el proyecto `fleetops`; si el
+# monitoreo usara ese proyecto, cada despliegue borraría estos contenedores como huérfanos.
+# Por eso se usa siempre el proyecto fleetops-monitoring:
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml config
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml up -d
 
 services:
   prometheus:
@@ -61,7 +64,8 @@ services:
       GF_SERVER_ROOT_URL: http://127.0.0.1:3001/
       GF_SECURITY_ADMIN_USER: admin
       # La contraseña vive fuera del repositorio y fuera de ./secrets (que la app monta):
-      # /opt/fleetops/monitoring-secrets/grafana_admin_password, legible solo por el usuario 472.
+      # /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password, legible solo por el
+      # usuario 472.
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
       GF_SECURITY_DISABLE_GRAVATAR: 'true'
       GF_AUTH_ANONYMOUS_ENABLED: 'false'

@@ -19,6 +19,14 @@ EC2 (misma instancia)
   publica su puerto solo en loopback. Escuchan en `127.0.0.1` por configuración, no por Docker.
 - **No se abre ningún puerto en el Security Group.** Sigue siendo `22`, `80` y `443`.
 - `docker-compose.prod.yml` no cambia; el monitoreo es un compose aparte y el CD no lo toca.
+- **El monitoreo vive en `/opt/fleetops-monitoring`, no en `/opt/fleetops`, y usa el proyecto
+  compose `fleetops-monitoring`.** El CD ejecuta `up -d --remove-orphans` con
+  `docker-compose.prod.yml` en `/opt/fleetops` (proyecto `fleetops`): si el monitoreo compartiera
+  ese proyecto, el siguiente despliegue borraría Prometheus, Grafana y node_exporter como huérfanos.
+  Por eso todos los comandos llevan `-p fleetops-monitoring` y `verify.sh` lo comprueba.
+- Para instalarlo **no hace falta pasar nada a `main`**: el CD no despliega el monitoreo. Solo
+  necesita la app que ya corre en la EC2 con `/metrics` en `127.0.0.1:3000`. Se recomienda copiar
+  los archivos después de mergear el PR en `develop`, para instalar lo revisado.
 
 ## Archivos
 
@@ -44,35 +52,38 @@ Si no alcanza, no instalar: hace falta una instancia más grande o reducir los l
 
 ## Instalación en la EC2
 
-Todos los comandos se ejecutan en la EC2, en `/opt/fleetops`, con el usuario `ec2-user`.
+Los comandos se ejecutan en la EC2 con el usuario `ec2-user`, dentro de `/opt/fleetops-monitoring`
+(salvo el paso 2, que se hace desde tu equipo).
 
-1. **Verificar el estado actual** (no cambia nada):
+1. **Verificar el estado actual y crear el directorio** (no toca la app):
 
    ```bash
-   cd /opt/fleetops
    docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'   # app healthy en 127.0.0.1:3000
    sudo ss -lntp | grep -E ':(22|80|443|3000|3001|9090|9100)\s'
    free -m
    df -h /
    curl -fsS http://127.0.0.1:3000/metrics | head -5
+   sudo install -d -o ec2-user -g ec2-user /opt/fleetops-monitoring
    ```
 
-2. **Copiar los archivos** del repositorio a `/opt/fleetops` (desde la rama ya integrada en
-   `develop`/`main`). Desde tu equipo:
+2. **Copiar los archivos** del repositorio a `/opt/fleetops-monitoring` (idealmente desde
+   `develop`, después de mergear el PR). Desde tu equipo, en la raíz del repositorio:
 
    ```bash
-   scp -i <llave.pem> docker-compose.monitoring.yml ec2-user@<IP_EC2>:/opt/fleetops/
-   scp -i <llave.pem> -r monitoring ec2-user@<IP_EC2>:/opt/fleetops/
+   scp -i <llave.pem> docker-compose.monitoring.yml ec2-user@<IP_EC2>:/opt/fleetops-monitoring/
+   scp -i <llave.pem> -r monitoring ec2-user@<IP_EC2>:/opt/fleetops-monitoring/
    ```
+
+   No copiar estos archivos a `/opt/fleetops`: ese directorio es del CD.
 
 3. **Crear la contraseña de administrador de Grafana** fuera del repositorio y fuera de
    `./secrets` (que monta la app). Grafana corre con el usuario `472`:
 
    ```bash
-   sudo install -d -m 0750 -o 472 -g 472 /opt/fleetops/monitoring-secrets
-   openssl rand -base64 24 | tr -d '\n' | sudo tee /opt/fleetops/monitoring-secrets/grafana_admin_password >/dev/null
-   sudo chown 472:472 /opt/fleetops/monitoring-secrets/grafana_admin_password
-   sudo chmod 0400 /opt/fleetops/monitoring-secrets/grafana_admin_password
+   sudo install -d -m 0750 -o 472 -g 472 /opt/fleetops-monitoring/monitoring-secrets
+   openssl rand -base64 24 | tr -d '\n' | sudo tee /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password >/dev/null
+   sudo chown 472:472 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password
+   sudo chmod 0400 /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password
    ```
 
    Guardar la contraseña en el gestor del equipo (`sudo cat` del archivo). No pegarla en chats ni
@@ -81,7 +92,8 @@ Todos los comandos se ejecutan en la EC2, en `/opt/fleetops`, con el usuario `ec
 4. **Validar la configuración** antes de levantar:
 
    ```bash
-   docker-compose -f docker-compose.monitoring.yml config --quiet && echo "compose OK"
+   cd /opt/fleetops-monitoring
+   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml config --quiet && echo "compose OK"
    docker run --rm --entrypoint promtool \
      -v "$PWD/monitoring/prometheus/prometheus.yml:/prometheus.yml:ro" \
      prom/prometheus:v3.15.1 check config /prometheus.yml
@@ -90,8 +102,8 @@ Todos los comandos se ejecutan en la EC2, en `/opt/fleetops`, con el usuario `ec
 5. **Levantar el monitoreo:**
 
    ```bash
-   docker-compose -f docker-compose.monitoring.yml up -d
-   docker-compose -f docker-compose.monitoring.yml ps
+   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml up -d
+   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml ps
    ```
 
 6. **Verificar** (debe terminar con todo `OK`):
@@ -134,27 +146,27 @@ Para ver Prometheus (opcional): `ssh -N -L 9090:127.0.0.1:9090 ...` y abrir
   alertas se ven en `Alerting > Alert rules`. La política por defecto de Grafana intenta usar su
   contact point de correo y falla sin SMTP; es esperado y no envía nada.
 - Los umbrales son iniciales; ajustarlos con la línea base real en `alert-rules.yml` y volver a
-  copiar el archivo (`docker-compose -f docker-compose.monitoring.yml restart grafana`).
+  copiar el archivo (`docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml restart grafana`).
 - Para revisar una alerta sin provocar una caída, abrir la regla y usar `Preview`: muestra el
   valor actual de la consulta y si cumpliría la condición. No detener la app en producción para
   probar.
 
 ## Operación
 
-- **Persistencia:** `docker-compose -f docker-compose.monitoring.yml restart` y confirmar que el
+- **Persistencia:** `docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml restart` y confirmar que el
   dashboard, las alertas y los datos recientes siguen (volúmenes `prometheus-data` y `grafana-data`).
 - **Consumo:** `docker stats --no-stream`; la alerta de disco cubre el crecimiento de Prometheus.
 - **Rotar la contraseña de Grafana:** la variable `__FILE` solo se aplica al crear la base de datos.
   Para cambiarla, actualizar el archivo del paso 3 y aplicarla sin dejarla en el historial:
 
   ```bash
-  sudo cat /opt/fleetops/monitoring-secrets/grafana_admin_password |
+  sudo cat /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password |
     docker exec -i fleetops-grafana grafana cli admin reset-admin-password --password-from-stdin
   ```
 
 - **Actualizar versiones:** cambiar tag y digest en `docker-compose.monitoring.yml` (sin `latest`),
   validar con el paso 4 y aplicar con `up -d`.
-- **Detener o retirar:** `docker-compose -f docker-compose.monitoring.yml down` conserva los datos;
+- **Detener o retirar:** `docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml down` conserva los datos;
   `down -v` también borra los volúmenes. Detener el monitoreo no afecta a la app.
 
 ## Seguridad

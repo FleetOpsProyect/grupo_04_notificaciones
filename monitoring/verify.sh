@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verificación del monitoreo en la EC2 (Persona 3). Solo lectura: no cambia nada.
-# Uso: bash monitoring/verify.sh   (desde /opt/fleetops)
+# Uso: bash monitoring/verify.sh   (desde /opt/fleetops-monitoring)
 set -uo pipefail
 
 fail=0
@@ -19,6 +19,17 @@ check 'app /metrics por loopback (127.0.0.1:3000)' curl -fsS --max-time 5 http:/
 check 'node_exporter (127.0.0.1:9100)' curl -fsS --max-time 5 http://127.0.0.1:9100/metrics
 check 'Prometheus listo (127.0.0.1:9090)' curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready
 check 'Grafana sano (127.0.0.1:3001)' curl -fsS --max-time 5 http://127.0.0.1:3001/api/health
+
+# El CD hace `up -d --remove-orphans` en el proyecto `fleetops`: el monitoreo debe estar en otro.
+for container in fleetops-prometheus fleetops-node-exporter fleetops-grafana; do
+  project="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' \
+    "$container" 2>/dev/null || true)"
+  if [ "$project" = 'fleetops-monitoring' ]; then
+    ok "$container en el proyecto fleetops-monitoring"
+  else
+    ko "$container está en el proyecto '${project:-ninguno}' (debe ser fleetops-monitoring)"
+  fi
+done
 
 targets="$(curl -fsS --max-time 5 'http://127.0.0.1:9090/api/v1/targets?state=active' 2>/dev/null || true)"
 up="$(grep -o '"health":"up"' <<<"$targets" | wc -l)"

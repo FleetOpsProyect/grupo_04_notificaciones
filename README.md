@@ -367,7 +367,7 @@ La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cogn
 
 ### Monitoreo
 
-Prometheus, Grafana y node_exporter corren en la misma EC2 con un compose aparte (`docker-compose.monitoring.yml`), sin tocar `docker-compose.prod.yml` ni el CD. Todo escucha en `127.0.0.1`: Prometheus lee `http://127.0.0.1:3000/metrics` y `127.0.0.1:9100`, y Grafana (`127.0.0.1:3001`) se abre por túnel SSH. El dashboard y 8 alertas se cargan por provisioning; las alertas se ven en Grafana, sin contact points externos. Instalación, verificación y operación: [`monitoring/README.md`](monitoring/README.md).
+Prometheus, Grafana y node_exporter corren en la misma EC2 con un compose aparte (`docker-compose.monitoring.yml`), sin tocar `docker-compose.prod.yml` ni el CD. Se instalan a mano en `/opt/fleetops-monitoring` con el proyecto `fleetops-monitoring`, porque el CD ejecuta `--remove-orphans` sobre el proyecto `fleetops` y borraría contenedores ajenos a la app. Todo escucha en `127.0.0.1`: Prometheus lee `http://127.0.0.1:3000/metrics` y `127.0.0.1:9100`, y Grafana (`127.0.0.1:3001`) se abre por túnel SSH. El dashboard y 8 alertas se cargan por provisioning; las alertas se ven en Grafana, sin contact points externos. Instalación, verificación y operación: [`monitoring/README.md`](monitoring/README.md).
 
 ### Primer despliegue y rollback
 

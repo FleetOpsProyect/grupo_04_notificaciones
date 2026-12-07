@@ -205,3 +205,38 @@ describe('monitoreo: métricas referenciadas (Persona 3)', () => {
     }
   });
 });
+
+describe('monitoreo: convivencia con el CD (Persona 3)', () => {
+  // El CD ejecuta `up -d --remove-orphans` en /opt/fleetops con el proyecto `fleetops`. Si el
+  // monitoreo compartiera ese proyecto, cada despliegue borraría sus contenedores como huérfanos.
+  const guide = readText('monitoring/README.md');
+  const verifyScript = readText('monitoring/verify.sh');
+  const cd = readText('.github/workflows/cd.yml');
+
+  test('el CD sigue usando --remove-orphans en /opt/fleetops (motivo del proyecto aparte)', () => {
+    expect(cd).toContain('cd /opt/fleetops');
+    expect(cd).toContain('--remove-orphans');
+  });
+
+  test('cada comando de la guía usa el proyecto fleetops-monitoring', () => {
+    const commands = guide.match(/docker-compose[^\n`]*docker-compose\.monitoring\.yml/g);
+    expect(commands.length).toBeGreaterThanOrEqual(5);
+    for (const command of commands) {
+      expect(command).toContain('-p fleetops-monitoring');
+    }
+  });
+
+  test('la guía instala en /opt/fleetops-monitoring y no en el directorio del CD', () => {
+    expect(guide).toContain('ec2-user@<IP_EC2>:/opt/fleetops-monitoring/');
+    expect(guide).not.toMatch(/ec2-user@<IP_EC2>:\/opt\/fleetops\//);
+    expect(guide).not.toContain('/opt/fleetops/monitoring-secrets');
+  });
+
+  test('verify.sh comprueba el proyecto compose de los contenedores', () => {
+    expect(verifyScript).toContain('com.docker.compose.project');
+    for (const container of ['fleetops-prometheus', 'fleetops-node-exporter', 'fleetops-grafana']) {
+      expect(verifyScript).toContain(container);
+      expect(compose.services[container.replace('fleetops-', '')].container_name).toBe(container);
+    }
+  });
+});
