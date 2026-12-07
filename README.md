@@ -356,7 +356,8 @@ La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cogn
 
 - Nginx escucha `80` (redirección/ACME) y `443` (TLS con Let's Encrypt/Certbot).
 - API Gateway agrega el header `X-Gateway-Secret` en las integraciones de Notificaciones; Nginx responde `403` si falta o no coincide. Esto evita saltarse el Gateway llamando directo al dominio.
-- `/metrics` y `/api-docs` responden `404` por Nginx. `/health` y `/ready` también exigen el header; el smoke del CD no pasa por Nginx porque consulta `127.0.0.1:3000`.
+- `/metrics` y `/api-docs` responden `404` por Nginx, también con barra final o en mayúsculas (Express no distingue esas variantes). `/health` y `/ready` también exigen el header; el smoke del CD no pasa por Nginx porque consulta `127.0.0.1:3000`.
+- Nginx no publica su versión (`server_tokens off`) y envía `Strict-Transport-Security`. El header se valida con un `map` que permite rotar el secreto sin corte; la renovación de Certbot y la rotación están en [`deploy/nginx/README.md`](deploy/nginx/README.md).
 - El dominio DuckDNS es el origen del Gateway, no la URL pública que consume el frontend. La API pública sigue siendo el invoke URL de API Gateway.
 - Configuración versionada y pasos de instalación/rotación: [`deploy/nginx/README.md`](deploy/nginx/README.md) y [`deploy/nginx/notifications.conf`](deploy/nginx/notifications.conf).
 
