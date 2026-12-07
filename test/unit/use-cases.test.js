@@ -177,6 +177,34 @@ describe('consultas', () => {
       size: 2,
     });
     expect(secondPage.content).toHaveLength(1);
+    expect(secondPage.next_cursor).toBeNull();
+  });
+
+  test('pagina con cursor sin repetir ni saltar notificaciones de la misma fecha', async () => {
+    const context = createTestContext();
+    // Un evento crea dos notificaciones con el mismo created_at; la manual comparte FIXED_NOW.
+    await context.useCases.processDomainEvent(eventEnvelope());
+    await context.useCases.createManualNotification(manualInput());
+
+    const first = await context.useCases.listNotifications({ size: 2 });
+    expect(first.content).toHaveLength(2);
+    expect(first.next_cursor).toEqual(expect.any(String));
+
+    const second = await context.useCases.listNotifications({ size: 2, cursor: first.next_cursor });
+    expect(second.page).toBe(0);
+    expect(second.content).toHaveLength(1);
+    expect(second.next_cursor).toBeNull();
+    expect(second.total).toBe(3);
+
+    const ids = [...first.content, ...second.content].map((item) => item.notification_id);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  test('rechaza un cursor que no emitió el servicio', async () => {
+    const context = createTestContext();
+    await expect(
+      context.useCases.listNotifications({ cursor: 'no-es-un-cursor' }),
+    ).rejects.toMatchObject({ errors: [{ campo: 'cursor', codigo: 'INVALID_CURSOR' }] });
   });
 
   test('rechaza fechas de filtro inválidas', async () => {

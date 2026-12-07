@@ -143,6 +143,95 @@ describe('MetricsRefresher', () => {
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
+  describe('con lector de CloudWatch', () => {
+    const sqsSend = () =>
+      jest.fn().mockResolvedValue({
+        Attributes: { ApproximateNumberOfMessages: '3', ApproximateAgeOfOldestMessage: '99' },
+      });
+
+    test('toma la edad de CloudWatch y no la de GetQueueAttributes', async () => {
+      const metrics = createFakeMetrics();
+      const oldestAgeReader = jest.fn(async (url) => (url === 'main-queue' ? 640 : 5));
+      const refresher = createMetricsRefresher({
+        sqsClient: { send: sqsSend() },
+        queueUrl: 'main-queue',
+        dlqUrl: 'dlq-queue',
+        outboxRepository: null,
+        metrics,
+        logger: createLogger(),
+        oldestAgeReader,
+        intervalMs: 1000,
+        timeoutMs: 100,
+      });
+
+      await refresher.refresh();
+
+      expect(metrics.queueDepth.set).toHaveBeenCalledWith(3);
+      expect(oldestAgeReader).toHaveBeenCalledWith('main-queue');
+      expect(oldestAgeReader).toHaveBeenCalledWith('dlq-queue');
+      expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'main' }, 640);
+      expect(metrics.oldestMessageAge.set).toHaveBeenCalledWith({ queue: 'dlq' }, 5);
+      expect(metrics.oldestMessageAge.set).not.toHaveBeenCalledWith({ queue: 'main' }, 99);
+    });
+
+    test('consulta CloudWatch como máximo una vez por intervalo', async () => {
+      let now = 0;
+      const oldestAgeReader = jest.fn().mockResolvedValue(10);
+      const refresher = createMetricsRefresher({
+        sqsClient: { send: sqsSend() },
+        queueUrl: 'main-queue',
+        dlqUrl: null,
+        outboxRepository: null,
+        metrics: createFakeMetrics(),
+        logger: createLogger(),
+        oldestAgeReader,
+        oldestAgeIntervalMs: 60000,
+        now: () => now,
+        intervalMs: 1000,
+        timeoutMs: 100,
+      });
+
+      await refresher.refresh();
+      now = 15000;
+      await refresher.refresh();
+      expect(oldestAgeReader).toHaveBeenCalledTimes(1);
+
+      now = 60000;
+      await refresher.refresh();
+      expect(oldestAgeReader).toHaveBeenCalledTimes(2);
+    });
+
+    test('conserva el último valor si CloudWatch no tiene datos o falla', async () => {
+      const metrics = createFakeMetrics();
+      const logger = createLogger();
+      const oldestAgeReader = jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error('AccessDenied'));
+      const refresher = createMetricsRefresher({
+        sqsClient: { send: sqsSend() },
+        queueUrl: 'main-queue',
+        dlqUrl: 'dlq-queue',
+        outboxRepository: null,
+        metrics,
+        logger,
+        oldestAgeReader,
+        intervalMs: 1000,
+        timeoutMs: 100,
+      });
+
+      await expect(refresher.refresh()).resolves.toBeUndefined();
+
+      expect(metrics.oldestMessageAge.set).not.toHaveBeenCalled();
+      expect(metrics.queueDepth.set).toHaveBeenCalledWith(3);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ error_message: 'AccessDenied' }),
+        expect.stringContaining('CloudWatch'),
+      );
+    });
+  });
+
   test('inicia y detiene el refresco periódico sin solapar', async () => {
     jest.useFakeTimers();
     const send = jest.fn().mockResolvedValue({

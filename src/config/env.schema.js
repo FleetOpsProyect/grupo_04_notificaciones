@@ -116,6 +116,8 @@ const envSchema = z
 
     METRICS_REFRESH_INTERVAL_MS: integer(15000, 1),
     METRICS_QUERY_TIMEOUT_MS: integer(2000, 1),
+    CLOUDWATCH_QUEUE_AGE_ENABLED: boolean.default(false),
+    CLOUDWATCH_QUEUE_AGE_INTERVAL_MS: integer(60000, 1),
 
     CONSUMER_RETRY_DELAYS_MS: z.string().default('2000,10000,30000'),
 
@@ -237,6 +239,10 @@ const loadConfig = (environment = process.env) => {
     metrics: Object.freeze({
       refreshIntervalMs: value.METRICS_REFRESH_INTERVAL_MS,
       queryTimeoutMs: value.METRICS_QUERY_TIMEOUT_MS,
+      cloudWatchQueueAge: Object.freeze({
+        enabled: value.CLOUDWATCH_QUEUE_AGE_ENABLED,
+        intervalMs: value.CLOUDWATCH_QUEUE_AGE_INTERVAL_MS,
+      }),
     }),
     recipients: Object.freeze({
       FLEET_ADMINISTRATOR: value.RECIPIENT_FLEET_ADMINISTRATOR,

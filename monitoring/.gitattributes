@@ -1,0 +1,2 @@
+# Estos archivos se copian a la EC2 (Linux): fin de línea LF aunque se trabaje en Windows.
+* text=auto eol=lf

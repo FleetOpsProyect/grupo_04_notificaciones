@@ -1,0 +1,113 @@
+# Monitoreo de notification-service (Persona 3): Prometheus + Grafana + node_exporter en la misma
+# EC2. Separado de docker-compose.prod.yml para no interferir con el CD ni con la app.
+#
+# Todos los servicios usan la red del host y escuchan SOLO en 127.0.0.1: no se abre ningún puerto
+# en el Security Group (9090, 9100 y 3001 quedan cerrados). Grafana se consulta por túnel SSH.
+# La app publica /metrics en 127.0.0.1:3000 (Nginx lo bloquea al exterior).
+#
+# Uso en la EC2 desde /opt/fleetops-monitoring (NO desde /opt/fleetops): ver monitoring/README.md.
+# El CD ejecuta `up -d --remove-orphans` en /opt/fleetops con el proyecto `fleetops`; si el
+# monitoreo usara ese proyecto, cada despliegue borraría estos contenedores como huérfanos.
+# Por eso se usa siempre el proyecto fleetops-monitoring:
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml config
+#   docker-compose -p fleetops-monitoring -f docker-compose.monitoring.yml up -d
+#
+# La EC2 es una t3.micro (913 MiB usables, ~335 MiB disponibles con la app). Los límites suman
+# 544 MiB y la guía pide 1 GiB de swap antes de instalar: con swap en el host, Docker deja que
+# cada contenedor use además swap hasta su mismo límite, en vez de quitarle memoria a la app.
+
+services:
+  prometheus:
+    image: docker.io/prom/prometheus:v3.15.1@sha256:d445d1806b38f85b5c394a1b87f94113fde0473b45245922c2e8b1bd41fa68ae
+    container_name: fleetops-prometheus
+    network_mode: host
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--storage.tsdb.retention.size=1GB'
+      - '--web.listen-address=127.0.0.1:9090'
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+  node-exporter:
+    image: docker.io/prom/node-exporter:v1.13.1@sha256:f99f6e8dcad00fb95ff9fe81ceb1e6442fd9b4180f177da02e8437c845d570eb
+    container_name: fleetops-node-exporter
+    network_mode: host
+    pid: host
+    command:
+      - '--path.rootfs=/host'
+      - '--web.listen-address=127.0.0.1:9100'
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+    mem_limit: 32m
+    cpus: 0.2
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+  grafana:
+    image: docker.io/grafana/grafana:12.4.16@sha256:8876e99a8ead6e6bb1b8387ef323a2e9ce4aca4b164a079afb8b93f3c605ca5d
+    container_name: fleetops-grafana
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: '3001'
+      GF_SERVER_ROOT_URL: http://127.0.0.1:3001/
+      GF_SECURITY_ADMIN_USER: admin
+      # La contraseña vive fuera del repositorio y fuera de ./secrets (que la app monta):
+      # /opt/fleetops-monitoring/monitoring-secrets/grafana_admin_password, legible solo por el
+      # usuario 472.
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_DISABLE_GRAVATAR: 'true'
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_USERS_ALLOW_ORG_CREATE: 'false'
+      # Sin contact points externos: las alertas solo se ven en Grafana.
+      GF_SMTP_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      # El runtime de Go no lee el límite del contenedor: así libera memoria antes de los 256m.
+      # Prometheus v3 ya lo calcula solo (auto-gomemlimit).
+      GOMEMLIMIT: 200MiB
+    volumes:
+      # Sintaxis larga sin create_host_path: si el archivo no existe, `up` falla con
+      # "bind source path does not exist". Con la sintaxis corta Docker crearía una carpeta
+      # vacía con ese nombre y Grafana arrancaría con la contraseña por defecto (admin/admin).
+      - type: bind
+        source: ./monitoring-secrets/grafana_admin_password
+        target: /run/secrets/grafana_admin_password
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  prometheus-data:
+  grafana-data:
