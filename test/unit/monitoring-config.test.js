@@ -1,0 +1,207 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const YAML = require('yaml');
+const { createMetrics } = require('../../src/observability/metrics');
+
+// Persona 3: valida la configuración versionada de Prometheus, Grafana y node_exporter sin
+// levantar contenedores. Si una métrica de la app cambia de nombre, esta prueba avisa antes de
+// que el dashboard o una alerta queden sin datos.
+
+const ROOT = path.join(__dirname, '..', '..');
+const readText = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
+const readYaml = (relative) => YAML.parse(readText(relative));
+
+const compose = readYaml('docker-compose.monitoring.yml');
+const prometheus = readYaml('monitoring/prometheus/prometheus.yml');
+const datasources = readYaml('monitoring/grafana/provisioning/datasources/prometheus.yml');
+const dashboardsProvider = readYaml('monitoring/grafana/provisioning/dashboards/dashboards.yml');
+const alerting = readYaml('monitoring/grafana/provisioning/alerting/alert-rules.yml');
+const dashboard = JSON.parse(readText('monitoring/grafana/dashboards/fleetops-notifications.json'));
+
+const NODE_EXPORTER_METRICS = new Set([
+  'node_cpu_seconds_total',
+  'node_memory_MemAvailable_bytes',
+  'node_memory_MemTotal_bytes',
+  'node_filesystem_avail_bytes',
+  'node_filesystem_size_bytes',
+  'node_network_receive_bytes_total',
+  'node_network_transmit_bytes_total',
+  'node_load1',
+  'node_load5',
+  'node_load15',
+]);
+
+const knownMetricNames = async () => {
+  const { registry } = createMetrics();
+  const names = new Set(['up', ...NODE_EXPORTER_METRICS]);
+  for (const metric of await registry.getMetricsAsJSON()) {
+    names.add(metric.name);
+    if (metric.type === 'histogram') {
+      for (const suffix of ['_bucket', '_sum', '_count']) {
+        names.add(`${metric.name}${suffix}`);
+      }
+    }
+  }
+  return names;
+};
+
+// Toda métrica de las consultas aparece con selector: nombre{...}.
+const metricNamesIn = (expr) =>
+  [...expr.matchAll(/([A-Za-z_:][A-Za-z0-9_:]*)\{/g)].map((match) => match[1]);
+
+const dashboardPanels = dashboard.panels.filter((panel) => panel.type !== 'row');
+const dashboardExpressions = dashboardPanels.flatMap((panel) =>
+  panel.targets.map((target) => target.expr),
+);
+const alertRules = alerting.groups.flatMap((group) => group.rules);
+const alertExpressions = alertRules.map(
+  (rule) => rule.data.find((query) => query.datasourceUid === 'prometheus').model.expr,
+);
+
+describe('monitoreo: red y seguridad (Persona 3)', () => {
+  const services = Object.entries(compose.services);
+
+  test('define Prometheus, node_exporter y Grafana sin publicar puertos', () => {
+    expect(Object.keys(compose.services).sort()).toEqual([
+      'grafana',
+      'node-exporter',
+      'prometheus',
+    ]);
+    for (const [, service] of services) {
+      expect(service.network_mode).toBe('host');
+      expect(service.ports).toBeUndefined();
+    }
+  });
+
+  test('cada servicio escucha solo en loopback', () => {
+    expect(compose.services.prometheus.command).toContain('--web.listen-address=127.0.0.1:9090');
+    expect(compose.services['node-exporter'].command).toContain(
+      '--web.listen-address=127.0.0.1:9100',
+    );
+    expect(compose.services.grafana.environment).toMatchObject({
+      GF_SERVER_HTTP_ADDR: '127.0.0.1',
+      GF_SERVER_HTTP_PORT: '3001',
+    });
+  });
+
+  test('usa imágenes con tag fijo y digest, sin latest', () => {
+    for (const [, service] of services) {
+      expect(service.image).toMatch(/:v?\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+      expect(service.image).not.toContain('latest');
+    }
+  });
+
+  test('Grafana sin acceso anónimo, sin registro y con la contraseña fuera del repositorio', () => {
+    const { environment, volumes } = compose.services.grafana;
+    expect(environment.GF_AUTH_ANONYMOUS_ENABLED).toBe('false');
+    expect(environment.GF_USERS_ALLOW_SIGN_UP).toBe('false');
+    expect(environment.GF_SMTP_ENABLED).toBe('false');
+    expect(environment.GF_SECURITY_ADMIN_PASSWORD).toBeUndefined();
+    expect(environment.GF_SECURITY_ADMIN_PASSWORD__FILE).toBe(
+      '/run/secrets/grafana_admin_password',
+    );
+    expect(volumes).toContain(
+      './monitoring-secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro',
+    );
+  });
+
+  test('limita memoria y retención para no afectar a la app en la misma EC2', () => {
+    for (const [, service] of services) {
+      expect(service.mem_limit).toEqual(expect.any(String));
+    }
+    expect(compose.services.prometheus.command).toEqual(
+      expect.arrayContaining([
+        '--storage.tsdb.retention.time=15d',
+        '--storage.tsdb.retention.size=2GB',
+      ]),
+    );
+  });
+
+  test('Prometheus solo consulta targets en 127.0.0.1', () => {
+    const targets = prometheus.scrape_configs.flatMap((job) =>
+      job.static_configs.flatMap((config) => config.targets),
+    );
+    expect(targets).toEqual(['127.0.0.1:3000', '127.0.0.1:9100', '127.0.0.1:9090']);
+    const app = prometheus.scrape_configs.find((job) => job.job_name === 'notification-service');
+    expect(app.metrics_path).toBe('/metrics');
+  });
+});
+
+describe('monitoreo: provisioning de Grafana (Persona 3)', () => {
+  test('el datasource apunta al Prometheus local con uid estable', () => {
+    expect(datasources.datasources).toEqual([
+      expect.objectContaining({
+        uid: 'prometheus',
+        url: 'http://127.0.0.1:9090',
+        type: 'prometheus',
+      }),
+    ]);
+  });
+
+  test('el dashboard se carga desde la ruta montada en el contenedor', () => {
+    const [provider] = dashboardsProvider.providers;
+    expect(provider.options.path).toBe('/etc/grafana/dashboards');
+    expect(compose.services.grafana.volumes).toContain(
+      './monitoring/grafana/dashboards:/etc/grafana/dashboards:ro',
+    );
+  });
+
+  test('el dashboard tiene ids únicos y usa solo el datasource provisionado', () => {
+    const ids = dashboard.panels.map((panel) => panel.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const panel of dashboardPanels) {
+      expect(panel.datasource).toEqual({ type: 'prometheus', uid: 'prometheus' });
+      expect(panel.targets.length).toBeGreaterThan(0);
+    }
+  });
+
+  test('define las 8 alertas del plan sin contact points ni políticas externas', () => {
+    expect(alertRules.map((rule) => rule.title)).toEqual([
+      'Servicio caído',
+      'Errores 5xx altos',
+      'Latencia p95 alta',
+      'DLQ con mensajes',
+      'Outbox pendiente alto',
+      'Circuit Breaker de correo abierto',
+      'Cola acumulada',
+      'Disco bajo en la EC2',
+    ]);
+    const uids = alertRules.map((rule) => rule.uid);
+    expect(new Set(uids).size).toBe(uids.length);
+    for (const uid of uids) {
+      expect(uid.length).toBeLessThanOrEqual(40);
+    }
+    expect(alerting.contactPoints).toBeUndefined();
+    expect(alerting.policies).toBeUndefined();
+  });
+
+  test('cada alerta evalúa una consulta, un reduce y un umbral', () => {
+    for (const rule of alertRules) {
+      expect(rule.condition).toBe('C');
+      expect(rule.data.map((query) => query.refId)).toEqual(['A', 'B', 'C']);
+      expect(rule.data[0].datasourceUid).toBe('prometheus');
+      expect(rule.data[2].model.type).toBe('threshold');
+    }
+  });
+});
+
+describe('monitoreo: métricas referenciadas (Persona 3)', () => {
+  test('el dashboard y las alertas solo usan métricas que existen', async () => {
+    const known = await knownMetricNames();
+    const used = new Set(
+      [...dashboardExpressions, ...alertExpressions].flatMap((expr) => metricNamesIn(expr)),
+    );
+
+    expect(used.size).toBeGreaterThan(10);
+    expect([...used].filter((name) => !known.has(name))).toEqual([]);
+  });
+
+  test('las consultas de la app se limitan al job de notification-service', () => {
+    const appExpressions = [...dashboardExpressions, ...alertExpressions].filter(
+      (expr) => !/node_|^1 - avg\(rate\(node/.test(expr),
+    );
+    for (const expr of appExpressions) {
+      expect(expr).toContain('job="notification-service"');
+    }
+  });
+});

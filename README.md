@@ -356,7 +356,12 @@ La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cogn
 - `80/tcp` desde Internet para Certbot y la redirección a HTTPS.
 - `443/tcp` desde Internet para API Gateway y las verificaciones con header.
 - `3000/tcp` no se abre en el Security Group: el contenedor solo escucha en `127.0.0.1:3000` y Prometheus lo consulta por loopback.
+- `3001/tcp` (Grafana), `9090/tcp` (Prometheus) y `9100/tcp` (node_exporter) tampoco se abren: escuchan en `127.0.0.1` y Grafana se consulta por túnel SSH.
 - Salida `443/tcp` hacia SQS, SNS, Firestore y Docker Hub; `587/tcp` o `465/tcp` hacia Gmail SMTP.
+
+### Monitoreo
+
+Prometheus, Grafana y node_exporter corren en la misma EC2 con un compose aparte (`docker-compose.monitoring.yml`), sin tocar `docker-compose.prod.yml` ni el CD. Todo escucha en `127.0.0.1`: Prometheus lee `http://127.0.0.1:3000/metrics` y `127.0.0.1:9100`, y Grafana (`127.0.0.1:3001`) se abre por túnel SSH. El dashboard y 8 alertas se cargan por provisioning; las alertas se ven en Grafana, sin contact points externos. Instalación, verificación y operación: [`monitoring/README.md`](monitoring/README.md).
 
 ### Primer despliegue y rollback
 

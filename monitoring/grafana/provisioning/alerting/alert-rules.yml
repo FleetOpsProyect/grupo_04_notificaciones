@@ -1,0 +1,354 @@
+# Reglas de alerta de Grafana para notification-service (Persona 3).
+# Sin contact points externos: las alertas se consultan en Alerting > Alert rules.
+# Umbrales iniciales del plan; ajustarlos con la línea base real.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: notification-service
+    folder: FleetOps
+    interval: 1m
+    rules:
+      - uid: fleetops-notif-service-down
+        title: Servicio caído
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: up{job="notification-service"}
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: Prometheus no puede leer /metrics de notification-service
+          description: Revisar el contenedor (docker ps, docker logs) y /health por 127.0.0.1:3000.
+        labels:
+          severity: critical
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-http-5xx
+        title: Errores 5xx altos
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: (sum(rate(http_requests_total{job="notification-service",route!~"/metrics|/health|/ready",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total{job="notification-service",route!~"/metrics|/health|/ready"}[5m])) or vector(0), 0.001)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.05
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Más del 5 % de las peticiones de la API responde 5xx
+          description: Revisar Firestore, SQS y los logs del contenedor (runbook de incidentes).
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-latency-p95
+        title: Latencia p95 alta
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="notification-service",route!~"/metrics|/health|/ready"}[5m]))) > 0 or vector(0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 2
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: La latencia p95 de la API supera 2 s
+          description: Revisar la latencia de Firestore y el consumo de CPU/memoria del host.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-dlq
+        title: DLQ con mensajes
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(dlq_depth{job="notification-service"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: La DLQ de notificaciones tiene mensajes
+          description: Seguir operacion/runbook-dlq.md para inspeccionar y reprocesar.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-outbox-pending
+        title: Outbox pendiente alto
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(outbox_pending{job="notification-service"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 50
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: Más de 50 eventos de outbox en PENDING durante 10 min
+          description: Revisar la publicación en SNS y el scheduler de outbox.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-breaker-open
+        title: Circuit Breaker de correo abierto
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(notification_circuit_breaker_state{job="notification-service",state="open"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: El Circuit Breaker de correo sigue abierto
+          description: El proveedor de correo falla; los envíos se reintentan al cerrarse el circuito.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-queue-depth
+        title: Cola acumulada
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(queue_depth{job="notification-service"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 100
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: Más de 100 mensajes en la cola principal durante 10 min
+          description: Revisar el consumidor SQS y los errores de procesamiento.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-host-disk-low
+        title: Disco bajo en la EC2
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: min(node_filesystem_avail_bytes{job="node",mountpoint="/",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{job="node",mountpoint="/",fstype!~"tmpfs|overlay|squashfs"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 0.15
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: Queda menos del 15 % de disco en la raíz de la EC2
+          description: Revisar imágenes Docker sin uso, logs y el volumen de Prometheus (retención 15d/2GB).
+        labels:
+          severity: critical
+          service: notification-service
+        isPaused: false

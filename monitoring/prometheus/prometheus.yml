@@ -1,0 +1,25 @@
+# Prometheus de notification-service. Corre con network_mode: host y solo consulta loopback.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    environment: production
+    service_group: fleetops-notificaciones
+
+scrape_configs:
+  # /metrics de la app: solo por 127.0.0.1:3000 (Nginx devuelve 404 desde Internet).
+  - job_name: notification-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['127.0.0.1:3000']
+
+  # Métricas del host (CPU, memoria, disco, red y carga).
+  - job_name: node
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+
+  # Salud del propio Prometheus.
+  - job_name: prometheus
+    static_configs:
+      - targets: ['127.0.0.1:9090']
