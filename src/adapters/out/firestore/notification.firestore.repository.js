@@ -1,5 +1,6 @@
-const { Timestamp } = require('firebase-admin/firestore');
+const { FieldPath, Timestamp } = require('firebase-admin/firestore');
 const { guardFirestore: guard } = require('./firestore-errors');
+const { compareListOrder, isAfterCursor } = require('../../../application/shared/list-cursor');
 const {
   ACKNOWLEDGEMENT_STATUS_VALUES,
   DELIVERY_STATUS_VALUES,
@@ -12,6 +13,54 @@ const {
 } = require('./mappers/notification.mapper');
 
 const MAX_FALLBACK_DOCUMENTS = 500;
+
+// gRPC FAILED_PRECONDITION (9): Firestore lo usa cuando falta el índice compuesto de la consulta.
+const MISSING_INDEX_CODES = new Set([9, 'failed-precondition', 'FAILED_PRECONDITION']);
+
+/**
+ * F6-04: solo un índice faltante justifica el fallback en memoria. Si Firestore no está
+ * disponible, el fallback también fallaría y solo sumaría una lectura de hasta 500 documentos.
+ */
+const isMissingIndexError = (error) => MISSING_INDEX_CODES.has((error?.cause ?? error)?.code);
+
+// Dimensiones del resumen: [clave del resumen, campo del filtro, valores posibles].
+const SUMMARY_DIMENSIONS = [
+  ['by_severity', 'severity', SEVERITY_VALUES],
+  ['by_delivery_status', 'delivery_status', DELIVERY_STATUS_VALUES],
+  ['by_acknowledgement_status', 'acknowledgement_status', ACKNOWLEDGEMENT_STATUS_VALUES],
+];
+
+const countOf = async (query) => (await query.count().get()).data().count;
+
+/**
+ * F6-04: arma solo los conteos que el filtro no determina. Si el listado ya filtra por
+ * severidad, el resumen por severidad es `total` para ese valor y 0 para el resto, sin consultar.
+ */
+const planSummaryCounts = (base, filters) => {
+  const counts = [];
+  for (const [summaryKey, field, values] of SUMMARY_DIMENSIONS) {
+    if (filters[field]) {
+      continue;
+    }
+    for (const value of values) {
+      counts.push({ summaryKey, value, query: base.where(field, '==', value) });
+    }
+  }
+  return counts;
+};
+
+const buildSummary = (filters, total, plannedCounts, countResults) => {
+  const summary = emptySummary();
+  for (const [summaryKey, field] of SUMMARY_DIMENSIONS) {
+    if (filters[field] && Object.hasOwn(summary[summaryKey], filters[field])) {
+      summary[summaryKey][filters[field]] = total;
+    }
+  }
+  plannedCounts.forEach(({ summaryKey, value }, index) => {
+    summary[summaryKey][value] = countResults[index];
+  });
+  return summary;
+};
 
 const buildFallbackLogFields = (filters, page, size, error) => {
   const source = error?.cause ?? error;
@@ -242,45 +291,45 @@ const createNotificationFirestoreRepository = (db, transaction = null, logger = 
       );
     },
 
-    async search({ filters = {}, page = 0, size = 20 }) {
-      const offset = page * size;
+    /**
+     * Listado paginado. Con `after` (cursor) la página arranca después de esa posición y no usa
+     * offset; sin él se conserva la paginación por `page`. Se pide un elemento extra para saber
+     * si hay más (`has_more`) sin otra consulta. Los conteos corren en paralelo y se omiten los
+     * que el filtro ya determina (F6-02/F6-04).
+     */
+    async search({ filters = {}, page = 0, size = 20, after = null }) {
+      const offset = after ? 0 : page * size;
       try {
         return await guard(async () => {
           const base = applyFilters(collection, filters);
-          const totalSnapshot = await base.count().get();
-          const pageSnapshot = await base
-            .orderBy('created_at', 'desc')
-            .offset(offset)
-            .limit(size)
-            .get();
-          const summary = emptySummary();
-          for (const severity of SEVERITY_VALUES) {
-            const snapshot = await base.where('severity', '==', severity).count().get();
-            summary.by_severity[severity] = snapshot.data().count;
+          let pageQuery = base.orderBy('created_at', 'desc');
+          if (after) {
+            pageQuery = pageQuery
+              .orderBy(FieldPath.documentId(), 'desc')
+              .startAfter(Timestamp.fromDate(after.created_at), after.notification_id);
+          } else if (offset > 0) {
+            pageQuery = pageQuery.offset(offset);
           }
-          for (const deliveryStatus of DELIVERY_STATUS_VALUES) {
-            const snapshot = await base
-              .where('delivery_status', '==', deliveryStatus)
-              .count()
-              .get();
-            summary.by_delivery_status[deliveryStatus] = snapshot.data().count;
-          }
-          for (const acknowledgementStatus of ACKNOWLEDGEMENT_STATUS_VALUES) {
-            const snapshot = await base
-              .where('acknowledgement_status', '==', acknowledgementStatus)
-              .count()
-              .get();
-            summary.by_acknowledgement_status[acknowledgementStatus] = snapshot.data().count;
-          }
+          const plannedCounts = planSummaryCounts(base, filters);
+          const [pageSnapshot, total, ...countResults] = await Promise.all([
+            pageQuery.limit(size + 1).get(),
+            countOf(base),
+            ...plannedCounts.map(({ query }) => countOf(query)),
+          ]);
+          const items = pageSnapshot.docs.map((document) =>
+            documentToNotification(document.id, document.data()),
+          );
           return {
-            items: pageSnapshot.docs.map((document) =>
-              documentToNotification(document.id, document.data()),
-            ),
-            total: totalSnapshot.data().count,
-            summary,
+            items: items.slice(0, size),
+            has_more: items.length > size,
+            total,
+            summary: buildSummary(filters, total, plannedCounts, countResults),
           };
         });
       } catch (error) {
+        if (!isMissingIndexError(error)) {
+          throw error;
+        }
         logger?.warn(
           buildFallbackLogFields(filters, page, size, error),
           'Fallback de listado activado; se requiere un índice compuesto para esta combinación de filtros',
@@ -292,15 +341,20 @@ const createNotificationFirestoreRepository = (db, transaction = null, logger = 
             .get();
           const all = snapshot.docs
             .map((document) => documentToNotification(document.id, document.data()))
-            .filter((notification) => matchesInMemory(notification, filters));
+            .filter((notification) => matchesInMemory(notification, filters))
+            .sort(compareListOrder);
           const summary = emptySummary();
           for (const notification of all) {
             summary.by_severity[notification.severity] += 1;
             summary.by_delivery_status[notification.delivery_status] += 1;
             summary.by_acknowledgement_status[notification.acknowledgement_status] += 1;
           }
+          const remaining = after
+            ? all.filter((notification) => isAfterCursor(notification, after))
+            : all.slice(offset);
           return {
-            items: all.slice(offset, offset + size),
+            items: remaining.slice(0, size),
+            has_more: remaining.length > size,
             total: all.length,
             summary,
           };
@@ -350,4 +404,6 @@ module.exports = {
   matchesInMemory,
   MAX_FALLBACK_DOCUMENTS,
   buildFallbackLogFields,
+  isMissingIndexError,
+  planSummaryCounts,
 };

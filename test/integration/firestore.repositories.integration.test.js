@@ -393,6 +393,23 @@ describeFirestore('repositorios Firestore contra proyecto real', () => {
     expect(fallback.total).toBe(1);
     expect(fallback.items[0].notification_id).toBe(warning.notification_id);
     expect(fallback.summary.by_severity.WARNING).toBe(1);
+
+    // F6-02/F6-04: el cursor usa created_at + __name__ y debe resolverse con los índices actuales.
+    const cursorFirst = await context.repositories.notifications.search({
+      filters: { reference_id: context.runId },
+      size: 3,
+    });
+    expect(cursorFirst.has_more).toBe(true);
+    const last = cursorFirst.items.at(-1);
+    const cursorSecond = await context.repositories.notifications.search({
+      filters: { reference_id: context.runId },
+      size: 3,
+      after: { created_at: last.created_at, notification_id: last.notification_id },
+    });
+    expect(cursorSecond.items.map((item) => item.notification_id)).toEqual([
+      critical.notification_id,
+    ]);
+    expect(cursorSecond.has_more).toBe(false);
   });
 
   test('cuenta el outbox por estado y marca DEAD conservando el registro', async () => {

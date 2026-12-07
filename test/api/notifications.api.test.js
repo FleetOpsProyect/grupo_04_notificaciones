@@ -397,6 +397,35 @@ describe('HTTP API de notificaciones', () => {
     expect(dateTime.body.total).toBe(3);
   });
 
+  test('GET pagina con cursor y valida el parámetro (F6-02/F6-04)', async () => {
+    const context = createTestContext();
+    await request(buildApp(context)).post('/notifications').send(manualBody);
+    await context.useCases.processDomainEvent(eventEnvelope());
+    const app = buildApp(context);
+
+    const first = await request(app).get('/notifications').query({ size: 2 });
+    expect(first.status).toBe(200);
+    expect(first.body.next_cursor).toEqual(expect.any(String));
+
+    const second = await request(app)
+      .get('/notifications')
+      .query({ size: 2, cursor: first.body.next_cursor });
+    expect(second.status).toBe(200);
+    expect(second.body.content).toHaveLength(1);
+    expect(second.body.next_cursor).toBeNull();
+
+    const invalid = await request(app).get('/notifications?cursor=xyz');
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.codigo).toBe('INVALID_PARAMETERS');
+    expect(invalid.body.errores).toContainEqual({ campo: 'cursor', codigo: 'INVALID_CURSOR' });
+
+    const withPage = await request(app)
+      .get('/notifications')
+      .query({ page: 1, cursor: first.body.next_cursor });
+    expect(withPage.status).toBe(400);
+    expect(withPage.body.errores).toContainEqual({ campo: 'cursor', codigo: 'CURSOR_WITH_PAGE' });
+  });
+
   test('GET por id enmascara el correo y valida el UUID', async () => {
     const context = createTestContext();
     const processed = await context.useCases.processDomainEvent(

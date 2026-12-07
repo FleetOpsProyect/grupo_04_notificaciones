@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FleetOps Notification Service API
-  version: 1.4.0
+  version: 1.5.0
   description: API del microservicio de Notificaciones de FleetOps (Grupo 04).
 servers:
   - url: http://localhost:3000
@@ -117,7 +117,7 @@ paths:
             example: '2026-10-20T09:30:02-05:00'
         - name: page
           in: query
-          description: 'La página debe cumplir page * size <= 10000.'
+          description: 'La página debe cumplir page * size <= 10000. Para páginas profundas se recomienda cursor.'
           schema:
             type: integer
             minimum: 0
@@ -129,6 +129,17 @@ paths:
             minimum: 1
             maximum: 100
             default: 20
+        - name: cursor
+          in: query
+          description: >-
+            Valor opaco de next_cursor de la respuesta anterior. Continúa el listado con los mismos
+            filtros sin offset, así que el costo no depende de la profundidad. No se combina con
+            page > 0 (400 CURSOR_WITH_PAGE); un valor no emitido por el servicio responde 400
+            INVALID_CURSOR.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
       responses:
         '200':
           description: Listado paginado
@@ -393,7 +404,7 @@ components:
           nullable: true
     ListNotificationsResponse:
       type: object
-      required: [content, page, size, total, summary]
+      required: [content, page, size, next_cursor, total, summary]
       properties:
         content:
           type: array
@@ -402,8 +413,13 @@ components:
         page:
           type: integer
           minimum: 0
+          description: 'Vale 0 cuando la página se pidió con cursor.'
         size:
           type: integer
+        next_cursor:
+          type: string
+          nullable: true
+          description: 'Cursor para la página siguiente; null cuando no hay más resultados.'
         total:
           type: integer
           minimum: 0
