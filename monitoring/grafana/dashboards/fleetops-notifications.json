@@ -1019,8 +1019,8 @@
     {
       "type": "timeseries",
       "id": 20,
-      "title": "Mensaje más antiguo (mejor esfuerzo)",
-      "description": "Vale 0 si el broker no expone ApproximateAgeOfOldestMessage; la edad exacta vía CloudWatch es mejora futura.",
+      "title": "Mensaje más antiguo",
+      "description": "Edad exacta desde CloudWatch (AWS/SQS ApproximateAgeOfOldestMessage, con 1 a 5 min de retraso) si la app corre con CLOUDWATCH_QUEUE_AGE_ENABLED=true; si no, mejor esfuerzo y vale 0.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

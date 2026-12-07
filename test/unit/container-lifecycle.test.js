@@ -41,8 +41,16 @@ jest.mock('../../src/adapters/out/sns/sns.client', () => ({
 jest.mock('../../src/adapters/in/sqs/sqs-event.consumer', () => ({
   createSqsEventConsumer: jest.fn(() => mockConsumer),
 }));
+const mockCloudWatchClient = {
+  send: jest.fn().mockResolvedValue({ Datapoints: [] }),
+  destroy: jest.fn(),
+};
+jest.mock('../../src/adapters/out/cloudwatch/cloudwatch.client', () => ({
+  createCloudWatchClient: jest.fn(() => mockCloudWatchClient),
+}));
 
 const { createContainer } = require('../../src/config/composition-root');
+const { createCloudWatchClient } = require('../../src/adapters/out/cloudwatch/cloudwatch.client');
 const { createFirestoreClient } = require('../../src/adapters/out/firestore/firestore.client');
 const { createSqsClient } = require('../../src/adapters/out/sqs/sqs.client');
 const { createSqsEventConsumer } = require('../../src/adapters/in/sqs/sqs-event.consumer');
@@ -116,6 +124,45 @@ describe('Ciclo de vida del contenedor', () => {
     ).rejects.toMatchObject({ code: 'RECIPIENT_NOT_ALLOWED', transient: false });
 
     await container.stop();
+  });
+
+  test('no usa CloudWatch si CLOUDWATCH_QUEUE_AGE_ENABLED está desactivado', async () => {
+    const container = createContainer(buildConfig());
+
+    await container.start();
+    await container.metricsRefresher.refresh();
+    await container.stop();
+
+    expect(createCloudWatchClient).not.toHaveBeenCalled();
+    expect(mockCloudWatchClient.send).not.toHaveBeenCalled();
+  });
+
+  test('consulta la edad del mensaje en CloudWatch cuando está habilitado', async () => {
+    const container = createContainer(
+      buildConfig({
+        metrics: {
+          ...baseConfig.metrics,
+          cloudWatchQueueAge: { enabled: true, intervalMs: 60000 },
+        },
+      }),
+    );
+
+    await container.start();
+    await container.metricsRefresher.refresh();
+    await container.stop();
+
+    expect(createCloudWatchClient).toHaveBeenCalledWith(
+      expect.objectContaining({ region: baseConfig.aws.region }),
+    );
+    expect(mockCloudWatchClient.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          MetricName: 'ApproximateAgeOfOldestMessage',
+          Dimensions: [{ Name: 'QueueName', Value: 'queue' }],
+        }),
+      }),
+    );
+    expect(mockCloudWatchClient.destroy).toHaveBeenCalledTimes(1);
   });
 
   test('no arranca dos veces y el cierre es idempotente', async () => {

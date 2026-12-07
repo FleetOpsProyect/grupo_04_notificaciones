@@ -32,6 +32,10 @@ const {
 } = require('../adapters/out/firestore/firestore-recipient.directory');
 const { GetQueueAttributesCommand } = require('@aws-sdk/client-sqs');
 const { createSqsClient } = require('../adapters/out/sqs/sqs.client');
+const { createCloudWatchClient } = require('../adapters/out/cloudwatch/cloudwatch.client');
+const {
+  createCloudWatchOldestAgeReader,
+} = require('../adapters/out/cloudwatch/cloudwatch-oldest-age.reader');
 const { createSnsClient } = require('../adapters/out/sns/sns.client');
 const { createSqsDeadLetterPublisher } = require('../adapters/out/sqs/sqs-dead-letter.publisher');
 const { createSnsEventPublisher } = require('../adapters/out/sns/sns-event.publisher');
@@ -247,6 +251,15 @@ const createContainer = (config) => {
     timeoutMs: config.health.readinessTimeoutMs,
   });
 
+  const cloudWatchQueueAge = config.metrics.cloudWatchQueueAge;
+  const cloudWatchClient = cloudWatchQueueAge?.enabled
+    ? createCloudWatchClient({
+        region: config.aws.region,
+        endpoint: config.aws.endpoint,
+        credentials: config.aws.credentials,
+      })
+    : null;
+
   const metricsRefresher = createMetricsRefresher({
     sqsClient,
     queueUrl: config.sqs.queueUrl,
@@ -254,6 +267,10 @@ const createContainer = (config) => {
     outboxRepository: outboxEventRepository,
     metrics,
     logger,
+    oldestAgeReader: cloudWatchClient
+      ? createCloudWatchOldestAgeReader({ cloudWatchClient })
+      : null,
+    oldestAgeIntervalMs: cloudWatchQueueAge?.intervalMs,
     intervalMs: config.metrics.refreshIntervalMs,
     timeoutMs: config.metrics.queryTimeoutMs,
   });
@@ -326,6 +343,7 @@ const createContainer = (config) => {
           email_provider: config.email.provider,
           broker_type: 'sqs',
           event_publisher_enabled: Boolean(eventPublisher),
+          cloudwatch_queue_age_enabled: Boolean(cloudWatchClient),
         },
         'Dependencias inicializadas',
       );
@@ -343,6 +361,9 @@ const createContainer = (config) => {
         closers.push(() => metricsRefresher.stop());
         closers.push(() => sqsClient.destroy());
         closers.push(() => snsClient.destroy());
+        if (cloudWatchClient) {
+          closers.push(() => cloudWatchClient.destroy());
+        }
         closers.push(() => firestore.close());
 
         const results = await Promise.allSettled(closers.map((close) => close()));

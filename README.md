@@ -275,8 +275,10 @@ test/
   estado terminal `DEAD` (dead letter lógico en Firestore, sin cola física nueva); el registro se
   conserva para auditoría.
 - `/metrics` expone `queue_depth`, `dlq_depth`, `outbox_pending`, el conteo de notificaciones por evento
-  y `outbox_dead_total`; `oldest_message_age_seconds` es mejor esfuerzo y reporta `0` cuando el broker
-  no expone la antigüedad del mensaje más antiguo. `manual_notifications_rejected_total{reason}`
+  y `outbox_dead_total`; `oldest_message_age_seconds` sale de CloudWatch
+  (`AWS/SQS` `ApproximateAgeOfOldestMessage`, `GetMetricStatistics` una vez por minuto y por cola) cuando
+  `CLOUDWATCH_QUEUE_AGE_ENABLED=true`; desactivado, es mejor esfuerzo y reporta `0` porque SQS no expone
+  ese dato en `GetQueueAttributes`. Si CloudWatch falla o aún no tiene datos, se conserva el último valor. `manual_notifications_rejected_total{reason}`
   (`RECIPIENT_NOT_CONFIGURED`, `RECIPIENT_EMAIL_NOT_ALLOWED`) permite alertar sobre enumeración de
   contactos o intentos de elegir el destino del correo.
 - El correo del conductor (`driver_email` en eventos y snapshot) es dato personal: se enmascara en logs y
@@ -345,6 +347,8 @@ aws ec2 associate-iam-instance-profile --instance-id <INSTANCE_ID>   --iam-insta
 ```
 
 La aplicación usa el rol de instancia; **no** configure `AWS_ACCESS_KEY_ID` ni `AWS_SECRET_ACCESS_KEY` en producción.
+
+La política incluye `cloudwatch:GetMetricStatistics` (solo lectura; la acción no admite restricción por recurso) para la edad exacta del mensaje más antiguo. Después de actualizar la política del rol, activar `CLOUDWATCH_QUEUE_AGE_ENABLED=true` en el `.env` de la EC2 y recrear el contenedor. Son dos consultas por minuto (cola y DLQ), dentro del millón de solicitudes de API gratis al mes de CloudWatch (`GetMetricData` no entra en esa capa; por eso no se usa).
 
 ### Proxy inverso y HTTPS
 

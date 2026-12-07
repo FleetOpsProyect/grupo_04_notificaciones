@@ -255,5 +255,9 @@ Revisión rápida después de instalar:
   telemetría ni búsqueda de actualizaciones.
 - Las métricas no contienen correos, IDs de notificación ni contenido; los paneles no agregan
   consultas con datos personales.
-- Fuera de alcance: CloudWatch para la edad exacta del mensaje más antiguo, Alertmanager y
-  notificaciones externas, blackbox exporter y exposición de Grafana por API Gateway.
+- La edad exacta del mensaje más antiguo la calcula la app desde CloudWatch
+  (`CLOUDWATCH_QUEUE_AGE_ENABLED=true` y `cloudwatch:GetMetricStatistics` en el rol de la EC2) y llega a
+  Prometheus en `oldest_message_age_seconds`; Grafana no necesita un datasource de CloudWatch ni
+  credenciales de AWS. Sin esa variable, el panel muestra el valor de mejor esfuerzo (0).
+- Fuera de alcance: Alertmanager y notificaciones externas, blackbox exporter y exposición de
+  Grafana por API Gateway.
