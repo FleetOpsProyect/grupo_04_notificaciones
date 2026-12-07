@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Verificación del monitoreo en la EC2 (Persona 3). Solo lectura: no cambia nada.
+# Uso: bash monitoring/verify.sh   (desde /opt/fleetops)
+set -uo pipefail
+
+fail=0
+ok() { echo "OK    $1"; }
+ko() {
+  echo "FALLO $1"
+  fail=1
+}
+check() {
+  local name="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then ok "$name"; else ko "$name"; fi
+}
+
+check 'app /metrics por loopback (127.0.0.1:3000)' curl -fsS --max-time 5 http://127.0.0.1:3000/metrics
+check 'node_exporter (127.0.0.1:9100)' curl -fsS --max-time 5 http://127.0.0.1:9100/metrics
+check 'Prometheus listo (127.0.0.1:9090)' curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready
+check 'Grafana sano (127.0.0.1:3001)' curl -fsS --max-time 5 http://127.0.0.1:3001/api/health
+
+targets="$(curl -fsS --max-time 5 'http://127.0.0.1:9090/api/v1/targets?state=active' 2>/dev/null || true)"
+up="$(grep -o '"health":"up"' <<<"$targets" | wc -l)"
+total="$(grep -o '"health":"' <<<"$targets" | wc -l)"
+if [ "$total" -ge 3 ] && [ "$up" -eq "$total" ]; then
+  ok "targets de Prometheus UP ($up/$total)"
+else
+  ko "targets de Prometheus UP ($up/$total)"
+fi
+
+# Ningún puerto del servicio ni del monitoreo debe escuchar fuera de loopback.
+exposed="$(ss -Hlnt | awk '{print $4}' | grep -E ':(3000|3001|9090|9100)$' |
+  grep -vE '^(127\.0\.0\.1|\[::1\]):' || true)"
+if [ -z "$exposed" ]; then
+  ok '3000, 3001, 9090 y 9100 solo escuchan en loopback'
+else
+  ko "puertos expuestos fuera de loopback: $exposed"
+fi
+
+# Nginx no debe publicar /metrics (se prueba contra el propio Nginx, con el dominio real).
+domain="${NOTIFICATIONS_DOMAIN:-fleetops-notifications.duckdns.org}"
+status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+  --resolve "$domain:443:127.0.0.1" "https://$domain/metrics" || true)"
+if [ "$status" = '404' ] || [ "$status" = '403' ]; then
+  ok "Nginx bloquea /metrics (HTTP $status)"
+else
+  ko "Nginx respondió HTTP $status a /metrics (se esperaba 404)"
+fi
+
+exit "$fail"
