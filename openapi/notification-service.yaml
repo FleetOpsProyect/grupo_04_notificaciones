@@ -38,8 +38,9 @@ paths:
         '400':
           description: >-
             Datos inválidos. Para recipient_role=DRIVER, recipient_user_id es obligatorio
-            y el correo se resuelve únicamente desde driver_contacts; si no se resuelve
-            (contacto inexistente, inactivo o sin correo), responde INVALID_DATA con el
+            y el correo se resuelve desde driver_contacts y, si no existe ahí y
+            REFERENCE_ENRICHMENT_ENABLED=true, desde el servicio de Conductores (G9). Si no
+            se resuelve (contacto inexistente, inactivo, sin correo o G9 no disponible), responde INVALID_DATA con el
             mensaje genérico "No fue posible resolver el destinatario" y errores[{ campo:
             recipient_user_id, codigo: RECIPIENT_NOT_CONFIGURED }]. La diferencia entre
             201 y este 400 revela si el conductor tiene contacto configurado: es un efecto
@@ -278,7 +279,8 @@ components:
       required: [type, severity, recipient_role, message]
       description: >-
         El destino del correo nunca lo elige el llamante: los roles fijos se resuelven con
-        notification_recipients y DRIVER con driver_contacts[recipient_user_id]. El campo
+        notification_recipients y DRIVER con driver_contacts[recipient_user_id] (o G9 si
+        el enriquecimiento está activo y no hay contacto). El campo
         recipient_email ya no forma parte del contrato; si se envía, la solicitud se rechaza
         con 400 RECIPIENT_EMAIL_NOT_ALLOWED.
       properties:
@@ -298,7 +300,8 @@ components:
           nullable: true
           description: >-
             Obligatorio para recipient_role=DRIVER (driver_id); el correo se resuelve en
-            driver_contacts[recipient_user_id]. No permitido para los demás roles.
+            driver_contacts[recipient_user_id] o, con el enriquecimiento activo, en G9.
+            No permitido para los demás roles.
         message:
           type: string
           minLength: 1

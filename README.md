@@ -164,6 +164,40 @@ El aviso al conductor aplica a documentos con `owner_type = DRIVER` (Administrad
 combustible cuando el evento trae `driver_id`. Los incidentes no notifican al conductor y la asignación
 interrumpida sigue notificando al empleado con `employee_email` (guarda `recipient_user_id = employee_id`).
 
+### Enriquecimiento de referencias (G7/G9/G2)
+
+Con `REFERENCE_ENRICHMENT_ENABLED=true` el servicio consulta, solo con `GET` y a través del API Gateway,
+datos que los eventos no traen. Usa un token M2M de Cognito (`client_credentials`), que guarda en
+memoria y renueva 5 minutos antes de que venza:
+
+- **Vehículos (G7, `GET /vehicles/{id}`):** la placa va en el asunto y `placa (marca modelo)` en el
+  mensaje de combustible, incidentes, mantenimiento, documentos de vehículo y asignación interrumpida.
+  La caché es `vehicle_catalog/{vehicle_id}` en Firestore (TTL `REFERENCE_VEHICLE_CACHE_TTL_MS`), más
+  una caché en memoria.
+- **Asignación nueva (G2, `GET /assignment/{id}`):** con `new_assignment_id` se obtiene el `vehicle_id`
+  y su placa.
+- **Correo del conductor (G9, `GET /drivers/{id}`):** solo si el evento no trae `driver_email` y no
+  hay correo en `driver_contacts`. Aplica también a `POST /notifications` con rol `DRIVER`. El correo
+  se guarda en `driver_contacts` con `source = API` y se refresca pasado
+  `REFERENCE_DRIVER_CACHE_TTL_MS`. Los contactos `ADMIN` no se sobrescriben y, si un contacto está
+  desactivado (`active = false`), no se consulta G9.
+
+El enriquecimiento es un complemento y no una dependencia crítica:
+
+- Cada consulta tiene timeout (`REFERENCE_HTTP_TIMEOUT_MS`), hay un Circuit Breaker por servicio y
+  todo el evento tiene un presupuesto total (`REFERENCE_ENRICHMENT_BUDGET_MS`).
+- Si G7/G9/G2 fallan, la notificación se crea como antes (UUID en el texto, o `FAILED` /
+  `400 RECIPIENT_NOT_CONFIGURED` si no hay correo) y el evento **no** va a la DLQ.
+- Las consultas ocurren fuera de la transacción y no se hacen para eventos inválidos ni duplicados.
+- Con el flag apagado no se crea ningún cliente HTTP y el comportamiento es idéntico al anterior.
+- `API_GATEWAY_URL`, `M2M_TOKEN_URL`, `M2M_CLIENT_ID` y `M2M_CLIENT_SECRET` solo son obligatorias con
+  el flag activo.
+- Métricas: `reference_http_requests_total`, `reference_cache_total`,
+  `reference_enrichment_fallback_total`, `recipient_email_resolution_total` y
+  `reference_circuit_breaker_state`.
+- No se envía `X-Gateway-Secret` a otros servicios. No se guardan ni registran en logs `phone`,
+  `document_number`, tokens ni secretos.
+
 ## Endpoints
 
 | Método | Ruta                                 | Descripción                                                                |
@@ -261,6 +295,8 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- Las únicas llamadas HTTP salientes son los `GET` de solo lectura del enriquecimiento (G7/G9/G2),
+  apagadas por defecto y con fallback; ver *Enriquecimiento de referencias*.
 - Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
   UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
   100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
