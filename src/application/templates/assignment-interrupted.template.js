@@ -1,3 +1,5 @@
+const { vehicleDetail } = require('./vehicle-label');
+
 const RESULT_TEXT = Object.freeze({
   MANUAL_REQUIRED: 'Debes crear una nueva solicitud de vehículo.',
   AUTOMATIC_FAILED:
@@ -10,15 +12,24 @@ const buildAssignmentInterruptedTemplate = ({
   incidentId,
   reassignmentResult,
   newAssignmentId,
+  vehicle = null,
+  newAssignmentVehicle = null,
 } = {}) => {
   const subject = '[FleetOps] Asignación interrumpida';
-  const assignment = assignmentId ? `Tu asignación ${assignmentId}` : 'Tu asignación';
+  let assignment = 'Tu asignación';
+  if (vehicle?.plate) {
+    assignment = `Tu asignación del vehículo ${vehicleDetail(vehicle)}`;
+  } else if (assignmentId) {
+    assignment = `Tu asignación ${assignmentId}`;
+  }
   const incident = incidentId ? ` por el incidente ${incidentId}` : '';
   const resultText =
     RESULT_TEXT[reassignmentResult] ??
     'El resultado de la reasignación está pendiente de confirmar por el productor.';
   const lines = [`${assignment} fue interrumpida${incident}.`, resultText];
-  if (newAssignmentId) {
+  if (newAssignmentVehicle?.plate) {
+    lines.push(`Nuevo vehículo asignado: ${vehicleDetail(newAssignmentVehicle)}.`);
+  } else if (newAssignmentId) {
     lines.push(`Nueva asignación: ${newAssignmentId}.`);
   }
   lines.push('Ingresa a FleetOps para revisar el estado de tu vehículo.');

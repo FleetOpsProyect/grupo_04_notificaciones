@@ -39,5 +39,10 @@ service cloud.firestore {
     match /driver_contacts/{driverId} {
       allow read, write: if false;
     }
+
+    // Caché HTTP de vehículos (placa/marca/modelo de G7). Solo Admin SDK/consola.
+    match /vehicle_catalog/{vehicleId} {
+      allow read, write: if false;
+    }
   }
 }

@@ -19,6 +19,18 @@ const {
 const {
   createOutboxEventFirestoreRepository,
 } = require('../adapters/out/firestore/outbox-event.firestore.repository');
+const {
+  createProcessedEventFirestoreRepository,
+} = require('../adapters/out/firestore/processed-event.firestore.repository');
+const {
+  createVehicleCatalogFirestoreRepository,
+} = require('../adapters/out/firestore/vehicle-catalog.firestore.repository');
+const { createM2mTokenProvider } = require('../adapters/out/http/m2m-token.provider');
+const { createReferenceDataClient } = require('../adapters/out/http/reference-data.client');
+const { createReferenceResolver } = require('../application/services/reference-resolver');
+const {
+  createRemoteRecipientDirectory,
+} = require('../adapters/out/directory/remote-recipient.directory');
 const { createConsoleEmailSender } = require('../adapters/out/email/console-email-sender');
 const { createSmtpEmailSender } = require('../adapters/out/email/smtp-email-sender');
 const {
@@ -75,6 +87,42 @@ const { loadOpenApiDocument } = require('../adapters/in/http/openapi');
 
 const systemClock = { now: () => new Date() };
 
+// Con REFERENCE_ENRICHMENT_ENABLED=false no se instancia ningún cliente HTTP saliente.
+const createReferenceComponents = ({ config, db, clock, metrics, logger }) => {
+  const reference = config.reference;
+  if (!reference?.enabled) {
+    return { referenceClient: null, referenceResolver: null };
+  }
+  const tokenProvider = createM2mTokenProvider({
+    tokenUrl: reference.tokenUrl,
+    clientId: reference.clientId,
+    clientSecret: reference.clientSecret,
+    timeoutMs: reference.httpTimeoutMs,
+    clock,
+    logger,
+  });
+  const referenceClient = createReferenceDataClient({
+    apiGatewayUrl: reference.apiGatewayUrl,
+    tokenProvider,
+    timeoutMs: reference.httpTimeoutMs,
+    circuitBreakerThreshold: reference.circuitBreakerThreshold,
+    circuitBreakerResetMs: reference.circuitBreakerResetMs,
+    metrics,
+    logger,
+  });
+  const referenceResolver = createReferenceResolver({
+    referenceClient,
+    vehicleCatalogRepository: createVehicleCatalogFirestoreRepository(db),
+    clock,
+    metrics,
+    logger,
+    vehicleCacheTtlMs: reference.vehicleCacheTtlMs,
+    negativeCacheTtlMs: reference.negativeCacheTtlMs,
+    budgetMs: reference.enrichmentBudgetMs,
+  });
+  return { referenceClient, referenceResolver };
+};
+
 const createContainer = (config) => {
   const logger = createLogger({ level: config.logLevel, serviceName: config.serviceName });
   const metrics = createMetrics();
@@ -90,6 +138,13 @@ const createContainer = (config) => {
   const outboxEventRepository = createOutboxEventFirestoreRepository(firestore.db);
   const unitOfWork = createFirestoreUnitOfWork(firestore.db);
   const registry = createEventHandlerRegistry();
+  const { referenceClient, referenceResolver } = createReferenceComponents({
+    config,
+    db: firestore.db,
+    clock,
+    metrics,
+    logger,
+  });
   const recipientDirectory = createFirestoreRecipientDirectory({
     notificationRecipientRepository,
     driverContactRepository,
@@ -97,6 +152,20 @@ const createContainer = (config) => {
     clock,
     logger,
   });
+  // Creación (eventos y POST manual): si falta el correo del conductor se consulta G9.
+  // Despacho, listado y detalle siguen con el directorio local.
+  const creationRecipientDirectory = referenceClient
+    ? createRemoteRecipientDirectory({
+        localDirectory: recipientDirectory,
+        referenceClient,
+        driverContactRepository,
+        clock,
+        metrics,
+        logger,
+        driverCacheTtlMs: config.reference.driverCacheTtlMs,
+        negativeCacheTtlMs: config.reference.negativeCacheTtlMs,
+      })
+    : recipientDirectory;
 
   let baseEmailSender;
   if (config.email.provider === 'smtp') {
@@ -131,15 +200,19 @@ const createContainer = (config) => {
   const processDomainEvent = createProcessDomainEventUseCase({
     unitOfWork,
     registry,
-    recipientDirectory,
+    recipientDirectory: creationRecipientDirectory,
     driverContactRepository,
+    referenceResolver,
+    processedEventRepository: referenceResolver
+      ? createProcessedEventFirestoreRepository(firestore.db)
+      : null,
     clock,
     metrics,
     logger,
   });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
-    recipientDirectory,
+    recipientDirectory: creationRecipientDirectory,
     clock,
     metrics,
     logger,
@@ -305,6 +378,8 @@ const createContainer = (config) => {
     notificationRecipientRepository,
     driverContactRepository,
     recipientDirectory,
+    creationRecipientDirectory,
+    referenceResolver,
     broker: {
       type: 'sqs',
       deadLetterPublisher,
@@ -344,6 +419,7 @@ const createContainer = (config) => {
           broker_type: 'sqs',
           event_publisher_enabled: Boolean(eventPublisher),
           cloudwatch_queue_age_enabled: Boolean(cloudWatchClient),
+          reference_enrichment_enabled: Boolean(referenceClient),
         },
         'Dependencias inicializadas',
       );
@@ -363,6 +439,13 @@ const createContainer = (config) => {
         closers.push(() => snsClient.destroy());
         if (cloudWatchClient) {
           closers.push(() => cloudWatchClient.destroy());
+        }
+        if (referenceClient) {
+          closers.push(() => {
+            for (const breaker of referenceClient.breakers.values()) {
+              breaker.shutdown();
+            }
+          });
         }
         closers.push(() => firestore.close());
 

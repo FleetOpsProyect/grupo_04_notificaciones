@@ -27,7 +27,12 @@ const assignmentDataSchema = z
   })
   .passthrough();
 
-const buildPlan = (envelope) => {
+const references = (envelope) => {
+  const data = parseEventData(assignmentDataSchema, envelope.data, eventType);
+  return { vehicle_id: data.vehicle_id, new_assignment_id: data.new_assignment_id ?? null };
+};
+
+const buildPlan = (envelope, context = {}) => {
   const data = parseEventData(assignmentDataSchema, envelope.data, eventType);
   const recipientEmail = normalizeRecipientEmail(data.employee_email);
   const severity =
@@ -37,6 +42,10 @@ const buildPlan = (envelope) => {
     incidentId: data.incident_id,
     reassignmentResult: data.reassignment_result,
     newAssignmentId: data.new_assignment_id,
+    vehicle: context.display?.vehicle ?? null,
+    newAssignmentVehicle: data.new_assignment_id
+      ? (context.display?.newAssignmentVehicle ?? null)
+      : null,
   });
   return createNotificationPlan({
     alert: {
@@ -59,4 +68,4 @@ const buildPlan = (envelope) => {
   });
 };
 
-module.exports = { eventType, buildPlan, assignmentDataSchema };
+module.exports = { eventType, buildPlan, references, assignmentDataSchema };

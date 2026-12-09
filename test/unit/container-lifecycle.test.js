@@ -177,4 +177,28 @@ describe('Ciclo de vida del contenedor', () => {
     expect(mockFirestore.close).toHaveBeenCalledTimes(1);
     expect(mockConsumer.stop).toHaveBeenCalledTimes(1);
   });
+  test('con el enriquecimiento apagado no instancia clientes HTTP', () => {
+    const container = createContainer(buildConfig());
+    expect(container.referenceResolver).toBeNull();
+    expect(container.creationRecipientDirectory).toBe(container.recipientDirectory);
+  });
+
+  test('con el enriquecimiento encendido cablea resolver y directorio remoto', async () => {
+    const container = createContainer(
+      buildConfig({
+        reference: {
+          ...baseConfig.reference,
+          enabled: true,
+          apiGatewayUrl: 'https://gateway.example.invalid',
+          tokenUrl: 'https://auth.example.invalid/oauth2/token',
+          clientId: 'client-id',
+          clientSecret: 'client-secret',
+        },
+      }),
+    );
+    expect(typeof container.referenceResolver.enrich).toBe('function');
+    expect(container.creationRecipientDirectory).not.toBe(container.recipientDirectory);
+    await container.start();
+    await container.stop();
+  });
 });

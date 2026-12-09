@@ -19,6 +19,48 @@ const createDriverContactFirestoreRepository = (db) => {
       });
     },
 
+    /**
+     * Guarda el correo obtenido de G9 (GET /drivers/{id}) con source=API.
+     * No sobrescribe contactos ADMIN ni reactiva contactos desactivados.
+     */
+    async upsertFromDirectory({ driver_id: driverId, email, updated_at, updated_by }) {
+      if (!driverId || !email) {
+        return null;
+      }
+      return guard(() =>
+        db.runTransaction(async (transaction) => {
+          const reference = collection.doc(driverId);
+          const snapshot = await transaction.get(reference);
+          if (snapshot.exists) {
+            const current = documentToDriverContact(snapshot.id, snapshot.data());
+            if (current.source === DriverContactSource.ADMIN || current.active !== true) {
+              return current;
+            }
+            const updated = {
+              ...current,
+              email,
+              source: DriverContactSource.API,
+              updated_at,
+              updated_by: updated_by ?? 'reference-api',
+            };
+            transaction.set(reference, driverContactToDocument(updated));
+            return updated;
+          }
+
+          const created = {
+            driver_id: driverId,
+            email,
+            active: true,
+            source: DriverContactSource.API,
+            updated_at,
+            updated_by: updated_by ?? 'reference-api',
+          };
+          transaction.set(reference, driverContactToDocument(created));
+          return created;
+        }),
+      );
+    },
+
     async upsertFromEvent({
       driver_id: driverId,
       email,

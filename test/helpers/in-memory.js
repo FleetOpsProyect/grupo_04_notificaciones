@@ -14,6 +14,7 @@ const createInMemoryState = () => ({
   outboxEvents: new Map(),
   notificationRecipients: new Map(),
   driverContacts: new Map(),
+  vehicleCatalog: new Map(),
 });
 
 const createInMemoryRepositories = (state = createInMemoryState()) => {
@@ -282,6 +283,34 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
       state.driverContacts.set(driverId, updated);
       return updated;
     },
+    async upsertFromDirectory({ driver_id: driverId, email, updated_at, updated_by }) {
+      if (!driverId || !email) {
+        return null;
+      }
+      const current = state.driverContacts.get(driverId) ?? null;
+      if (current && (current.source === DriverContactSource.ADMIN || current.active !== true)) {
+        return current;
+      }
+      const updated = {
+        driver_id: driverId,
+        email,
+        active: true,
+        source: DriverContactSource.API,
+        updated_at,
+        updated_by: updated_by ?? 'reference-api',
+      };
+      state.driverContacts.set(driverId, updated);
+      return updated;
+    },
+  };
+
+  const vehicleCatalog = {
+    async findById(vehicleId) {
+      return state.vehicleCatalog.get(vehicleId) ?? null;
+    },
+    async upsert(entry) {
+      state.vehicleCatalog.set(entry.vehicle_id, entry);
+    },
   };
 
   return {
@@ -291,6 +320,7 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     outboxEvents,
     notificationRecipients,
     driverContacts,
+    vehicleCatalog,
   };
 };
 

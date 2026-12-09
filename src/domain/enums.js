@@ -43,11 +43,13 @@ const RecipientEmailSource = Object.freeze({
   FIRESTORE_DRIVER: 'FIRESTORE_DRIVER',
   ENV_FALLBACK: 'ENV_FALLBACK',
   MANUAL: 'MANUAL',
+  REMOTE_API: 'REMOTE_API',
 });
 
 const DriverContactSource = Object.freeze({
   EVENT: 'EVENT',
   ADMIN: 'ADMIN',
+  API: 'API',
 });
 
 const values = (object) => Object.freeze(Object.values(object));

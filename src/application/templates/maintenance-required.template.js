@@ -1,3 +1,5 @@
+const { vehicleLabel, vehicleDetail } = require('./vehicle-label');
+
 const formatKilometers = (value) => {
   if (!Number.isFinite(value)) {
     return null;
@@ -10,11 +12,12 @@ const buildMaintenanceRequiredTemplate = ({
   thresholdKm,
   triggerReason,
   vehicleId,
+  vehicle = null,
   maintenanceOrderId,
 }) => {
-  const subject = `[FleetOps] Mantenimiento preventivo requerido: ${vehicleId}`;
+  const subject = `[FleetOps] Mantenimiento preventivo requerido: ${vehicleLabel(vehicle, vehicleId)}`;
   const lines = [
-    `Mantenimiento preventivo requerido para el vehículo ${vehicleId}.`,
+    `Mantenimiento preventivo requerido para el vehículo ${vehicleDetail(vehicle, vehicleId)}.`,
     `Kilometraje actual: ${formatKilometers(currentMileage)} km (umbral: ${formatKilometers(thresholdKm)} km).`,
     `Motivo: ${triggerReason}.`,
     `Orden: ${maintenanceOrderId}.`,
