@@ -363,12 +363,13 @@ La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cogn
 
 ### Security group
 
-- `22/tcp` desde GitHub Actions (o SSM en lugar de SSH).
+- `22/tcp` desde `0.0.0.0/0` (riesgo aceptado; no se endurece por decisión del equipo).
 - `80/tcp` desde Internet para Certbot y la redirección a HTTPS.
 - `443/tcp` desde Internet para API Gateway y las verificaciones con header.
 - `3000/tcp` no se abre en el Security Group: el contenedor solo escucha en `127.0.0.1:3000` y Prometheus lo consulta por loopback.
+- `18080/tcp` y `19100/tcp` no se abren: las reglas heredadas de `cAdvisor`/`node-exporter` se retiraron el 2026-12-08.
 - `3001/tcp` (Grafana), `9090/tcp` (Prometheus) y `9100/tcp` (node_exporter) tampoco se abren: escuchan en `127.0.0.1` y Grafana se consulta por túnel SSH.
-- Salida `443/tcp` hacia SQS, SNS, Firestore y Docker Hub; `587/tcp` o `465/tcp` hacia Gmail SMTP.
+- Salida sin restricción (`0.0.0.0/0`, todos los protocolos).
 
 ### Monitoreo
 
@@ -395,7 +396,7 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.6.md`
 - DAS V1.6 (vigente para contratos/API desde el 2026-12-05; broker SNS/SQS estándar): `docs/fuentes/G04_DAS_Notificaciones_V1.6.docx` (con `das_v16.txt` y `G04_DAS_Notificaciones_V1.6.pdf` como derivados). La arquitectura V1.6 describe la implementación vigente.
 - V1.5 FIFO y V1.5 Estándar (históricas, no normativas): `docs/archive/V1.5/` con los sufijos `_FIFO` y `_Estandar` (`G04_DAS_Notificaciones_V1.5_FIFO.docx/pdf`, `G04_DAS_Notificaciones_V1.5_Estandar.docx/pdf`, `das_v15_FIFO.txt` y `das_v15_Estandar.txt`).
-- Product Backlog vigente: `docs/fuentes/G04_20261205_ProductBacklog_FleetOps_Notificaciones_V1.8.xlsx` (broker SNS/SQS estándar). La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
+- Product Backlog vigente: `docs/fuentes/G04_20261207_ProductBacklog_FleetOps_Notificaciones_V1.9.xlsx` (broker SNS/SQS estándar; agrega BC-14 a BC-17 de F6–F8). La V1.8 queda histórica en `docs/fuentes/`. La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`

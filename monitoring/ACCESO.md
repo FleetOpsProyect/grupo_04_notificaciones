@@ -4,7 +4,7 @@ Guía paso a paso para entrar desde tu equipo a Grafana y a Prometheus, que corr
 `notification-service`. La instalación está en [README.md](README.md).
 
 Ninguno de los dos está publicado en Internet: escuchan solo en `127.0.0.1` dentro de la EC2 y el
-Security Group solo abre `22`, `80` y `443`. Para verlos se abre un **túnel SSH**: tu equipo
+Security Group solo abre `22`, `80` y `443` (verificado 2026-12-08). Para verlos se abre un **túnel SSH**: tu equipo
 reenvía un puerto local (por ejemplo `127.0.0.1:3001`) a ese mismo puerto dentro de la EC2, a
 través de la conexión SSH por el puerto `22`.
 

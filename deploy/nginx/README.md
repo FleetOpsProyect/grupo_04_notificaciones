@@ -22,7 +22,7 @@ contenedor notification-service
 
 - La EC2 usa la Elastic IP `3.136.91.254`; DuckDNS apunta allí.
 - El contenedor publica únicamente `127.0.0.1:3000:3000`.
-- El Security Group solo abre `22`, `80` y `443`; el puerto `3000` no se expone.
+- El Security Group solo abre `22`, `80` y `443` (verificado 2026-12-08; `22` desde `0.0.0.0/0` como riesgo aceptado; salida sin restricción); el puerto `3000` no se expone.
 - Prometheus debe scrapear `http://127.0.0.1:3000/metrics` por loopback; `/metrics`
   no se publica por Nginx.
 
