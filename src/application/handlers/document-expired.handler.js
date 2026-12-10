@@ -27,7 +27,10 @@ const documentExpiredSchema = z
 
 const references = (envelope) => {
   const data = parseEventData(documentExpiredSchema, envelope.data, eventType);
-  return { vehicle_id: data.owner_type === 'VEHICLE' ? data.owner_id : null };
+  return {
+    vehicle_id: data.owner_type === 'VEHICLE' ? data.owner_id : null,
+    driver_id: data.owner_type === 'DRIVER' ? data.owner_id : null,
+  };
 };
 
 const buildPlan = (envelope, context = {}) => {
@@ -38,6 +41,7 @@ const buildPlan = (envelope, context = {}) => {
     ownerType: data.owner_type,
     ownerId: data.owner_id,
     ownerVehicle: data.owner_type === 'VEHICLE' ? (context.display?.vehicle ?? null) : null,
+    ownerDriver: data.owner_type === 'DRIVER' ? (context.display?.driver ?? null) : null,
     expirationDate: data.expiration_date,
   });
   const { notifications, recipientContacts, warnings } = buildDocumentNotifications({

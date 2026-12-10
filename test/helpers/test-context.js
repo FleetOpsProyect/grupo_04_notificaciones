@@ -118,6 +118,7 @@ const createTestContext = ({
     ? createReferenceResolver({
         referenceClient,
         vehicleCatalogRepository: repositories.vehicleCatalog,
+        driverCatalogRepository: repositories.driverCatalog,
         clock,
         metrics,
         logger,

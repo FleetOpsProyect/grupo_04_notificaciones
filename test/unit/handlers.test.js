@@ -33,8 +33,8 @@ describe('event handlers', () => {
     ]);
     expect(plan.notifications[0].subject).toContain('[URGENTE]');
     expect(plan.notifications[0].subject).toContain('Incidente grave');
-    expect(plan.notifications[0].message).toContain('ASG-001');
-    expect(plan.notifications[0].message).toContain('DRV-001');
+    expect(plan.notifications[0].message).not.toContain('ASG-001');
+    expect(plan.notifications[0].message).toContain('conductor DRV-001');
     expect(plan.notifications[0].message).toContain('Choque');
     expect(plan.notifications[0].message).toContain('Atender de inmediato');
   });

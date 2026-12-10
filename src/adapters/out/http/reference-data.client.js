@@ -22,6 +22,7 @@ const projectVehicle = (body) => ({
 
 const projectDriver = (body) => ({
   id: text(body?.id),
+  full_name: text(body?.full_name),
   email: text(body?.email),
   status: text(body?.status),
 });

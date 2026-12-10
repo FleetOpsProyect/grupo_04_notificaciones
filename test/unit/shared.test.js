@@ -122,7 +122,7 @@ describe('templates', () => {
     });
     expect(full.subject).toContain('[URGENTE]');
     expect(full.subject).toContain('Incidente grave');
-    expect(full.message).toContain('asignación ASI-1');
+    expect(full.message).not.toContain('ASI-1');
     expect(full.message).toContain('conductor CON-1');
     expect(full.message).toContain('Atender de inmediato');
     const minimal = buildIncidentReportTemplate({
