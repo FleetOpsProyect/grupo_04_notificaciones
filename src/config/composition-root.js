@@ -26,6 +26,9 @@ const {
   createVehicleCatalogFirestoreRepository,
 } = require('../adapters/out/firestore/vehicle-catalog.firestore.repository');
 const {
+  createDriverCatalogFirestoreRepository,
+} = require('../adapters/out/firestore/driver-catalog.firestore.repository');
+const {
   createReferenceFirestoreUnitOfWork,
 } = require('../adapters/out/firestore/reference.unit-of-work');
 const { createM2mTokenProvider } = require('../adapters/out/http/m2m-token.provider');
@@ -123,6 +126,7 @@ const createReferenceComponents = ({ config, db, clock, metrics, logger }) => {
   const referenceResolver = createReferenceResolver({
     referenceClient,
     vehicleCatalogRepository: createVehicleCatalogFirestoreRepository(db),
+    driverCatalogRepository: createDriverCatalogFirestoreRepository(db),
     clock,
     metrics,
     logger,

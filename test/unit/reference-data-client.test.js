@@ -96,7 +96,12 @@ describe('reference data client', () => {
         }),
     });
     const driver = await client.getDriver('drv-1');
-    expect(driver).toEqual({ id: 'drv-1', email: 'driver@example.invalid', status: 'ACTIVE' });
+    expect(driver).toEqual({
+      id: 'drv-1',
+      full_name: 'Conductor Demo',
+      email: 'driver@example.invalid',
+      status: 'ACTIVE',
+    });
   });
 
   test('asignación usa /assignment/{id} y codifica el id', async () => {

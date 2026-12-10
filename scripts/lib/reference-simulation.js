@@ -208,6 +208,32 @@ const runReferenceSimulation = async ({
     },
     { source },
   );
+  const driverDocumentEvent = envelope(
+    'document_expiring_soon_event',
+    {
+      document_id: `doc-drv-sim-${randomUUID()}`,
+      document_type: 'DRIVER_LICENSE',
+      owner_type: 'DRIVER',
+      owner_id: SIM.driverHttp,
+      expiration_date: new Date(Date.now() + 7 * 86400000).toISOString(),
+      threshold_days: 30,
+      days_remaining: 7,
+    },
+    { source },
+  );
+  const incidentEvent = envelope(
+    'severe_incident_reported_event',
+    {
+      incident_id: `inc-sim-${randomUUID()}`,
+      assignment_id: `asg-inc-${randomUUID()}`,
+      vehicle_id: SIM.vehiclePlate,
+      driver_id: SIM.driverHttp,
+      severity: 'severe',
+      description: 'Simulación de incidente',
+      reported_at: new Date().toISOString(),
+    },
+    { source },
+  );
   const failingEvent = envelope(
     'preventive_maintenance_required_event',
     {
@@ -220,10 +246,19 @@ const runReferenceSimulation = async ({
     { source },
   );
 
-  for (const event of [documentEvent, fuelEvent, assignmentEvent, failingEvent]) {
+  for (const event of [
+    documentEvent,
+    fuelEvent,
+    assignmentEvent,
+    driverDocumentEvent,
+    incidentEvent,
+    failingEvent,
+  ]) {
     await publishSqs(event);
   }
-  log('Fase 1: publicados documento, combustible, asignación y mantenimiento con G7 caído.');
+  log(
+    'Fase 1: publicados documento, combustible, asignación, licencia, incidente y mantenimiento con G7 caído.',
+  );
 
   const sentAll = (items, count) =>
     items.length === count && items.every((item) => item.delivery_status === 'SENT') ? items : null;
@@ -268,6 +303,31 @@ const runReferenceSimulation = async ({
     'Fase 1: el mensaje de la asignación no muestra la placa de new_assignment_id.',
   );
 
+  const driverName = `Conductor ${SIM.driverHttp}`;
+  const driverDocumentNotifications = await waitFor(
+    async () => sentAll(await byReference(driverDocumentEvent.data.document_id), 2),
+    { label: 'licencia con nombre del conductor' },
+  );
+  check(
+    driverDocumentNotifications.every(
+      (item) => item.subject.includes(driverName) && !item.subject.includes(SIM.driverHttp + ' '),
+    ),
+    `Fase 1: la licencia no muestra el nombre del conductor: "${driverDocumentNotifications[0].subject}".`,
+  );
+
+  const incidentNotifications = await waitFor(
+    async () => sentAll(await byReference(incidentEvent.data.incident_id), 2),
+    { label: 'incidente con nombre del conductor' },
+  );
+  check(
+    incidentNotifications.every(
+      (item) =>
+        item.message.includes(`(conductor ${driverName})`) &&
+        !item.message.includes(incidentEvent.data.assignment_id),
+    ),
+    'Fase 1: el incidente debe mostrar el nombre del conductor y no el id de asignación.',
+  );
+
   const failingNotifications = await waitFor(
     async () => {
       const items = await byReference(failingEvent.data.maintenance_order_id);
@@ -289,6 +349,8 @@ const runReferenceSimulation = async ({
     driver_contact_source: httpContact?.source ?? null,
     assignment_mentions_new_plate: assignmentNotifications[0].message.includes('NEW456'),
     g7_failure_fallback_subject: failingNotifications[0].subject,
+    driver_document_subject: driverDocumentNotifications[0].subject,
+    incident_message_first_line: incidentNotifications[0].message.split('\n')[0],
   };
 
   // ---------- Fase 2: eventos de G9 ----------

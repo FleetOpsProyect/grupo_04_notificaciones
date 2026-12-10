@@ -149,7 +149,7 @@ npm run simulate:reference       # igual, con enriquecimiento y eventos de G9 ac
 
 Resultados esperados: `11` notificaciones `SENT` (2 de incidente grave, 1 de incidente leve, 1 de asignación, 2 de documento de conductor por vencer, 1 de documento de vehículo vencido, 2 de mantenimiento y 2 de combustible), `11` eventos de outbox `notification_created_event` en `PUBLISHED`, `+2` en `critical_alerts_pending` y `2` mensajes en la DLQ (`INVALID_ENVELOPE` e `INVALID_EVENT_DATA`). El propio orquestador falla con código distinto de cero si alguna verificación no se cumple.
 
-`npm run simulate:reference` corre lo mismo con `REFERENCE_ENRICHMENT_ENABLED=true` y `REFERENCE_EVENTS_ENABLED=true` contra un Cognito/API Gateway falso en `127.0.0.1` (`scripts/lib/fake-reference-gateway.js`; fuera de producción las URL de referencia aceptan `http` solo hacia loopback). Además de los escenarios anteriores verifica: placa en documento y combustible, correo del conductor resuelto por G9 y guardado con `source = API`, placa de `new_assignment_id`, fallback al UUID con G7 respondiendo `500` sin pasar por la DLQ, los tres eventos de G9 (uno por el topic SNS), evento viejo `STALE`, duplicado, contacto `ADMIN` intacto, evento inválido en la DLQ con `INVALID_EVENT_DATA`, cero alertas por eventos de G9, el backfill y que todas las consultas llevan Bearer y ninguna `X-Gateway-Secret`.
+`npm run simulate:reference` corre lo mismo con `REFERENCE_ENRICHMENT_ENABLED=true` y `REFERENCE_EVENTS_ENABLED=true` contra un Cognito/API Gateway falso en `127.0.0.1` (`scripts/lib/fake-reference-gateway.js`; fuera de producción las URL de referencia aceptan `http` solo hacia loopback). Además de los escenarios anteriores verifica: placa en documento y combustible, correo del conductor resuelto por G9 y guardado con `source = API`, placa de `new_assignment_id`, nombre del conductor en la licencia y el incidente, fallback al UUID con G7 respondiendo `500` sin pasar por la DLQ, los tres eventos de G9 (uno por el topic SNS), evento viejo `STALE`, duplicado, contacto `ADMIN` intacto, evento inválido en la DLQ con `INVALID_EVENT_DATA`, cero alertas por eventos de G9, el backfill y que todas las consultas llevan Bearer y ninguna `X-Gateway-Secret`.
 
 Limpieza: el servicio se detiene siempre; use `--keep` si necesita inspeccionar las colas o el emulador después de la corrida. La simulación nunca usa el proyecto real de Firebase ni credenciales reales.
 
@@ -179,6 +179,10 @@ memoria y renueva 5 minutos antes de que venza:
   una caché en memoria.
 - **Asignación nueva (G2, `GET /assignment/{id}`):** con `new_assignment_id` se obtiene el `vehicle_id`
   y su placa.
+- **Nombre del conductor (G9):** en documentos de conductor e incidentes el texto muestra el
+  `full_name` en lugar del `driver_id`. Se lee primero de `driver_catalog` (lo mantienen los eventos
+  de G9 y el backfill) y, si no está, de `GET /drivers/{id}`; sin nombre se conserva el UUID. El
+  mensaje de incidente ya no incluye el id de asignación.
 - **Correo del conductor (G9, `GET /drivers/{id}`):** solo si el evento no trae `driver_email` y no
   hay correo en `driver_contacts`. Aplica también a `POST /notifications` con rol `DRIVER`. El correo
   se guarda en `driver_contacts` con `source = API` y se refresca pasado

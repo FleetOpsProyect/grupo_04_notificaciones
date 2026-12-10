@@ -1,8 +1,13 @@
 const { vehicleLabel, vehicleDetail } = require('./vehicle-label');
+const { driverLabel } = require('./driver-label');
 
-// Solo los documentos de vehículo se enriquecen (placa); los de conductor conservan el id.
-const ownerTexts = (ownerType, ownerId, ownerVehicle) => {
+// Vehículo: placa (y marca/modelo en el mensaje). Conductor: nombre. Sin datos: el id.
+const ownerTexts = (ownerType, ownerId, ownerVehicle, ownerDriver = null) => {
   const fallback = ownerId ?? 'propietario';
+  if (ownerType === 'DRIVER') {
+    const name = driverLabel(ownerDriver, fallback);
+    return { short: name, long: name };
+  }
   if (ownerType !== 'VEHICLE' || !ownerVehicle) {
     return { short: fallback, long: fallback };
   }
@@ -29,10 +34,11 @@ const buildDocumentExpiringTemplate = ({
   ownerType,
   ownerId,
   ownerVehicle = null,
+  ownerDriver = null,
   expirationDate,
 }) => {
   const type = documentType ?? 'documento';
-  const owner = ownerTexts(ownerType, ownerId, ownerVehicle);
+  const owner = ownerTexts(ownerType, ownerId, ownerVehicle, ownerDriver);
   const expiration = expirationDate ?? 'fecha no disponible';
   const subject = `[FleetOps] Documento próximo a vencer: ${type} de ${owner.short}`;
   const message = `El documento ${type} (${documentId}) del ${ownerLabel(

@@ -108,7 +108,7 @@ const VALID_EVENTS = [
       severity: 'CRITICAL',
       recipients: ['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN'],
       subjectIncludes: ['[URGENTE]', 'Incidente grave'],
-      messageIncludes: ['INC-001', 'ASG-001', 'DRV-001'],
+      messageIncludes: ['INC-001', 'DRV-001'],
     },
   },
   {
