@@ -54,4 +54,21 @@ describe('configuración del enriquecimiento de referencias', () => {
       loadConfig({ ...enabledEnv, API_GATEWAY_URL: 'http://gateway.example.invalid' }),
     ).toThrow('Configuración de entorno inválida');
   });
+
+  test('acepta http hacia loopback solo fuera de producción (simulación local)', () => {
+    const local = {
+      ...enabledEnv,
+      API_GATEWAY_URL: 'http://127.0.0.1:4010',
+      M2M_TOKEN_URL: 'http://localhost:4010/oauth2/token',
+    };
+    expect(loadConfig({ ...local, NODE_ENV: 'development' }).reference.apiGatewayUrl).toBe(
+      'http://127.0.0.1:4010',
+    );
+    expect(() => loadConfig({ ...local, NODE_ENV: 'production' })).toThrow(
+      'Configuración de entorno inválida',
+    );
+    expect(() =>
+      loadConfig({ ...enabledEnv, NODE_ENV: 'development', M2M_TOKEN_URL: 'ftp://localhost/x' }),
+    ).toThrow('Configuración de entorno inválida');
+  });
 });

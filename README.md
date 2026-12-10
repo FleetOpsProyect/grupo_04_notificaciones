@@ -144,9 +144,12 @@ Comandos:
 npm ci
 npm run simulate:local          # levanta infraestructura, simula y limpia
 npm run simulate:local -- --keep # deja LocalStack y Firestore Emulator en ejecución
+npm run simulate:reference       # igual, con enriquecimiento y eventos de G9 activados
 ```
 
 Resultados esperados: `11` notificaciones `SENT` (2 de incidente grave, 1 de incidente leve, 1 de asignación, 2 de documento de conductor por vencer, 1 de documento de vehículo vencido, 2 de mantenimiento y 2 de combustible), `11` eventos de outbox `notification_created_event` en `PUBLISHED`, `+2` en `critical_alerts_pending` y `2` mensajes en la DLQ (`INVALID_ENVELOPE` e `INVALID_EVENT_DATA`). El propio orquestador falla con código distinto de cero si alguna verificación no se cumple.
+
+`npm run simulate:reference` corre lo mismo con `REFERENCE_ENRICHMENT_ENABLED=true` y `REFERENCE_EVENTS_ENABLED=true` contra un Cognito/API Gateway falso en `127.0.0.1` (`scripts/lib/fake-reference-gateway.js`; fuera de producción las URL de referencia aceptan `http` solo hacia loopback). Además de los escenarios anteriores verifica: placa en documento y combustible, correo del conductor resuelto por G9 y guardado con `source = API`, placa de `new_assignment_id`, fallback al UUID con G7 respondiendo `500` sin pasar por la DLQ, los tres eventos de G9 (uno por el topic SNS), evento viejo `STALE`, duplicado, contacto `ADMIN` intacto, evento inválido en la DLQ con `INVALID_EVENT_DATA`, cero alertas por eventos de G9, el backfill y que todas las consultas llevan Bearer y ninguna `X-Gateway-Secret`.
 
 Limpieza: el servicio se detiene siempre; use `--keep` si necesita inspeccionar las colas o el emulador después de la corrida. La simulación nunca usa el proyecto real de Firebase ni credenciales reales.
 

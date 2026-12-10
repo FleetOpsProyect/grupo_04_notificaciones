@@ -29,15 +29,26 @@ const optionalText = z.preprocess(
   (value) => (value === '' || value === undefined ? undefined : value),
   z.string().trim().min(1).optional(),
 );
-const optionalHttpsUrl = z.preprocess(
+// Las URL de referencia exigen https. Solo fuera de producción se acepta http hacia
+// loopback (127.0.0.1/localhost), para la simulación local con un gateway falso.
+const optionalReferenceUrl = z.preprocess(
   (value) => (value === '' || value === undefined ? undefined : value),
   z
     .string()
     .trim()
     .url()
-    .refine((value) => value.startsWith('https://'), { message: 'Debe usar https' })
+    .refine((value) => /^https?:\/\//.test(value), { message: 'Debe usar https' })
     .optional(),
 );
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const isAllowedReferenceUrl = (value, nodeEnv) => {
+  if (!value || value.startsWith('https://')) {
+    return true;
+  }
+  return nodeEnv !== 'production' && LOOPBACK_HOSTS.has(new URL(value).hostname);
+};
+const REFERENCE_URL_FIELDS = Object.freeze(['API_GATEWAY_URL', 'M2M_TOKEN_URL']);
 
 const REFERENCE_REQUIRED_FIELDS = Object.freeze([
   'API_GATEWAY_URL',
@@ -150,8 +161,8 @@ const envSchema = z
     SHUTDOWN_TIMEOUT_MS: integer(10000, 1),
 
     REFERENCE_ENRICHMENT_ENABLED: boolean.default(false),
-    API_GATEWAY_URL: optionalHttpsUrl,
-    M2M_TOKEN_URL: optionalHttpsUrl,
+    API_GATEWAY_URL: optionalReferenceUrl,
+    M2M_TOKEN_URL: optionalReferenceUrl,
     M2M_CLIENT_ID: optionalText,
     M2M_CLIENT_SECRET: optionalText,
     REFERENCE_HTTP_TIMEOUT_MS: integer(1000, 1),
@@ -164,6 +175,15 @@ const envSchema = z
     REFERENCE_EVENTS_ENABLED: boolean.default(false),
   })
   .superRefine((value, context) => {
+    for (const field of REFERENCE_URL_FIELDS) {
+      if (!isAllowedReferenceUrl(value[field], value.NODE_ENV)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${field} debe usar https`,
+        });
+      }
+    }
     if (value.REFERENCE_ENRICHMENT_ENABLED) {
       for (const field of REFERENCE_REQUIRED_FIELDS) {
         if (!value[field]) {

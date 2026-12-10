@@ -30,6 +30,7 @@
     "sqs:setup:localstack": "node scripts/sqs-setup-localstack.js",
     "sqs:publish": "node scripts/sqs-publish.js",
     "simulate:local": "node scripts/run-local-simulation.js",
+    "simulate:reference": "node scripts/run-local-simulation.js --reference",
     "test:integration:sqs": "node scripts/run-sqs-integration.js",
     "backfill:drivers": "node scripts/backfill-driver-contacts.js"
   },
