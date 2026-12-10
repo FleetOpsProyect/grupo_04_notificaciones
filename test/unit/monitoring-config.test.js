@@ -166,7 +166,7 @@ describe('monitoreo: provisioning de Grafana (Persona 3)', () => {
     }
   });
 
-  test('define las 8 alertas del plan sin contact points ni políticas externas', () => {
+  test('define las 10 alertas del plan sin contact points ni políticas externas', () => {
     expect(alertRules.map((rule) => rule.title)).toEqual([
       'Servicio caído',
       'Errores 5xx altos',
@@ -174,6 +174,8 @@ describe('monitoreo: provisioning de Grafana (Persona 3)', () => {
       'DLQ con mensajes',
       'Outbox pendiente alto',
       'Circuit Breaker de correo abierto',
+      'Circuit Breaker de referencia abierto',
+      'Fallbacks de enriquecimiento altos',
       'Cola acumulada',
       'Disco bajo en la EC2',
     ]);
