@@ -33,8 +33,8 @@ describe('event handlers', () => {
     ]);
     expect(plan.notifications[0].subject).toContain('[URGENTE]');
     expect(plan.notifications[0].subject).toContain('Incidente grave');
-    expect(plan.notifications[0].message).toContain('ASG-001');
-    expect(plan.notifications[0].message).toContain('DRV-001');
+    expect(plan.notifications[0].message).not.toContain('ASG-001');
+    expect(plan.notifications[0].message).toContain('conductor DRV-001');
     expect(plan.notifications[0].message).toContain('Choque');
     expect(plan.notifications[0].message).toContain('Atender de inmediato');
   });
@@ -499,16 +499,197 @@ describe('event handlers', () => {
   });
 });
 
+describe('mantenimiento preventivo de G3 (CloudEvents)', () => {
+  const { CLOUD_EVENT_TYPE, LEGACY_EVENT_TYPE, preventiveMaintenanceCloudEventHandler } =
+    maintenance;
+
+  // data del ejemplo real enviado por G3.
+  const G3_DATA = Object.freeze({
+    orden_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+    mantenimiento_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+    vehiculo_id: '01960000-0000-7000-8000-000000000001',
+    tipo_mantenimiento: 'PREVENTIVO',
+    motivo: 'KILOMETRAJE_SUPERADO',
+    kilometraje_actual: 25400,
+    umbral_km: 10000,
+    dias_transcurridos: 195,
+    timestamp: '2026-12-09T23:57:00Z',
+  });
+
+  const g3Envelope = (data = G3_DATA) =>
+    eventEnvelope({
+      event_id: 'evt-mpr-9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      event_type: CLOUD_EVENT_TYPE,
+      version: '1.0',
+      occurred_at: '2026-12-09T23:57:00Z',
+      source: '/servicios/ms-mantenimiento',
+      data,
+    });
+
+  const g3DataWithout = (...fields) => {
+    const data = { ...G3_DATA };
+    for (const field of fields) {
+      delete data[field];
+    }
+    return data;
+  };
+
+  const buildG3Plan = (data) => preventiveMaintenanceCloudEventHandler.buildPlan(g3Envelope(data));
+
+  test('el ejemplo de G3 genera el aviso con el texto acordado', () => {
+    const plan = buildG3Plan();
+
+    expect(plan.alert).toMatchObject({
+      source_event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+      event_id: 'evt-mpr-9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      type: Type.MAINTENANCE,
+      severity: Severity.WARNING,
+      reference_id: G3_DATA.orden_id,
+    });
+    expect(plan.notifications.map((item) => item.recipient_role)).toEqual([
+      'FLEET_ADMINISTRATOR',
+      'MAINTENANCE_TECHNICIAN',
+    ]);
+    for (const notification of plan.notifications) {
+      expect(notification.reference_id).toBe(G3_DATA.orden_id);
+      expect(notification.subject).toBe(
+        '[FleetOps] Mantenimiento preventivo requerido: 01960000-0000-7000-8000-000000000001',
+      );
+      expect(notification.message).toBe(
+        [
+          'Mantenimiento preventivo requerido para el vehículo 01960000-0000-7000-8000-000000000001.',
+          'Kilometraje actual: 25.400 km (umbral: 10.000 km).',
+          'Días transcurridos: 195.',
+          'Motivo: Kilometraje superado.',
+          'Orden: 755ea1b0-9f2b-42df-94b1-c87a12345678.',
+        ].join('\n'),
+      );
+    }
+  });
+
+  test('sin orden_id usa mantenimiento_id como referencia', () => {
+    const plan = buildG3Plan({ ...g3DataWithout('orden_id'), mantenimiento_id: 'MANT-77' });
+
+    expect(plan.alert.reference_id).toBe('MANT-77');
+    expect(plan.notifications[0].reference_id).toBe('MANT-77');
+    expect(plan.notifications[0].message).toContain('Orden: MANT-77.');
+  });
+
+  test('sin orden_id ni mantenimiento_id lanza InvalidDataError', () => {
+    let error;
+    try {
+      buildG3Plan(g3DataWithout('orden_id', 'mantenimiento_id'));
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(InvalidDataError);
+    expect(error.errors).toEqual([{ campo: 'orden_id', codigo: 'custom' }]);
+  });
+
+  test('sin dias_transcurridos no muestra la línea de días', () => {
+    const plan = buildG3Plan(g3DataWithout('dias_transcurridos'));
+
+    expect(plan.notifications[0].message).not.toContain('Días transcurridos');
+    expect(plan.notifications[0].message).toContain(
+      'Kilometraje actual: 25.400 km (umbral: 10.000 km).\nMotivo: Kilometraje superado.',
+    );
+  });
+
+  test('un motivo desconocido se muestra con el código crudo', () => {
+    const plan = buildG3Plan({ ...G3_DATA, motivo: 'DIAS_SUPERADOS' });
+
+    expect(plan.notifications[0].message).toContain('Motivo: DIAS_SUPERADOS.');
+  });
+
+  test.each([
+    ['kilometraje_actual negativo', { ...G3_DATA, kilometraje_actual: -1 }],
+    ['umbral_km en cero', { ...G3_DATA, umbral_km: 0 }],
+    ['sin vehiculo_id', g3DataWithout('vehiculo_id')],
+    ['sin motivo', g3DataWithout('motivo')],
+    ['sin kilometraje_actual', g3DataWithout('kilometraje_actual')],
+    ['sin umbral_km', g3DataWithout('umbral_km')],
+    ['dias_transcurridos negativo', { ...G3_DATA, dias_transcurridos: -1 }],
+    ['timestamp no ISO', { ...G3_DATA, timestamp: 'no-es-fecha' }],
+  ])('rechaza %s', (_label, data) => {
+    expect(() => buildG3Plan(data)).toThrow(InvalidDataError);
+  });
+
+  test('acepta kilometraje como string numérico y cualquier tipo_mantenimiento', () => {
+    const plan = buildG3Plan({
+      ...G3_DATA,
+      kilometraje_actual: '25400',
+      tipo_mantenimiento: 'CORRECTIVO',
+    });
+
+    expect(plan.notifications[0].message).toContain('Kilometraje actual: 25.400 km');
+  });
+
+  test('references() devuelve vehicle_id con el vehiculo_id de G3', () => {
+    expect(preventiveMaintenanceCloudEventHandler.references(g3Envelope())).toEqual({
+      vehicle_id: G3_DATA.vehiculo_id,
+    });
+  });
+
+  test('cada tipo valida con su propio esquema', () => {
+    expect(() =>
+      maintenance.buildPlan(eventEnvelope({ event_type: LEGACY_EVENT_TYPE, data: G3_DATA })),
+    ).toThrow(InvalidDataError);
+    expect(() =>
+      preventiveMaintenanceCloudEventHandler.buildPlan(
+        g3Envelope({
+          maintenance_order_id: 'MAN-1',
+          vehicle_id: 'VEH-1',
+          current_mileage: 12345,
+          threshold_km: 15000,
+          trigger_reason: 'MILEAGE_EXCEEDED',
+        }),
+      ),
+    ).toThrow(InvalidDataError);
+  });
+
+  test('el formato anterior no muestra días aunque el data los traiga', () => {
+    const plan = maintenance.buildPlan(
+      eventEnvelope({
+        event_type: LEGACY_EVENT_TYPE,
+        data: {
+          maintenance_order_id: 'MAN-1',
+          vehicle_id: 'VEH-1',
+          current_mileage: 12345,
+          threshold_km: 15000,
+          trigger_reason: 'MILEAGE_EXCEEDED',
+          dias_transcurridos: 10,
+        },
+      }),
+    );
+
+    expect(plan.alert.source_event_type).toBe('preventive_maintenance_required_event');
+    expect(plan.notifications[0].message).toBe(
+      [
+        'Mantenimiento preventivo requerido para el vehículo VEH-1.',
+        'Kilometraje actual: 12.345 km (umbral: 15.000 km).',
+        'Motivo: Kilometraje excedido.',
+        'Orden: MAN-1.',
+      ].join('\n'),
+    );
+  });
+});
+
 describe('event handler registry', () => {
-  test('registra los siete eventos con aviso y el alias de combustible', () => {
+  test('registra los siete eventos con aviso, el alias de combustible y el tipo de G3', () => {
     const registry = createEventHandlerRegistry();
-    expect(registry.types()).toHaveLength(8);
+    expect(registry.types()).toHaveLength(9);
     expect(registry.resolve('severe_incident_reported_event')).toBe(severeIncidentHandler);
     expect(registry.resolve('minor_incident_reported_event')).toBe(minorIncidentHandler);
     expect(registry.resolve('interrupted_assignment_event')).toBe(assignment);
     expect(registry.resolve('document_expiring_soon_event')).toBe(documentExpiring);
     expect(registry.resolve('document_expired_event')).toBe(documentExpired);
-    expect(registry.resolve('preventive_maintenance_required_event')).toBe(maintenance);
+    expect(registry.resolve('preventive_maintenance_required_event')).toBe(
+      maintenance.maintenanceRequiredHandler,
+    );
+    expect(registry.resolve('com.fleetops.mantenimiento.preventivo.requerido')).toBe(
+      maintenance.preventiveMaintenanceCloudEventHandler,
+    );
     expect(registry.resolve('MantenimientoPreventivoRequeridoEvent')).toBeNull();
     expect(registry.resolve('fuel_anomaly_detected_event')).toBe(fuelAnomalyHandler);
     expect(registry.resolve('ConsumoAnomaloDetectadoEvent')).toBe(consumoAnomaloHandler);

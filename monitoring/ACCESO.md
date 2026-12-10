@@ -120,11 +120,11 @@ ventana siga abierta. Para cerrarlo: `Ctrl + C` en esa ventana.
 
 ### 4.4 Qué revisar
 
-| Dónde (menú de la izquierda)                        | Qué debe verse                                                                   |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `Connections > Data sources > Prometheus`           | Abajo, `Save & test` responde que la consulta a Prometheus funciona              |
-| `Dashboards > FleetOps > FleetOps — Notificaciones` | Paneles con datos: servicio, notificaciones, cola/outbox, Circuit Breaker y host |
-| `Alerting > Alert rules`, carpeta `FleetOps`        | Las 8 alertas, normalmente en `Normal`                                           |
+| Dónde (menú de la izquierda)                        | Qué debe verse                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `Connections > Data sources > Prometheus`           | Abajo, `Save & test` responde que la consulta a Prometheus funciona                   |
+| `Dashboards > FleetOps > FleetOps — Notificaciones` | Paneles con datos: servicio, notificaciones, cola/outbox, Circuit Breaker, M2M y host |
+| `Alerting > Alert rules`, carpeta `FleetOps`        | Las 10 alertas, normalmente en `Normal`                                               |
 
 **El dashboard.** Arriba a la derecha se elige el rango de tiempo (por ejemplo `Last 6 hours`) y
 el refresco automático. Si un panel dice `No data`, amplía el rango: algunas métricas solo
@@ -243,6 +243,30 @@ Estado del Circuit Breaker de correo (vale `1` el estado actual: `closed`, `open
 
 ```promql
 notification_circuit_breaker_state{job="notification-service"}
+```
+
+Estado del Circuit Breaker de cada servicio de referencia (G7 `vehicles`, G9 `drivers`, G2
+`assignments`); muestra solo el estado activo:
+
+```promql
+max by (service, state) (reference_circuit_breaker_state{job="notification-service"}) == 1
+```
+
+Consultas HTTP del enriquecimiento M2M en la última hora, por servicio y resultado (`success`
+confirma que el token de Cognito y el API Gateway responden):
+
+```promql
+sum by (service, result) (increase(reference_http_requests_total{job="notification-service"}[1h]))
+```
+
+Avisos que salieron sin enriquecer (fallbacks) y origen del correo del conductor:
+
+```promql
+sum by (reason) (increase(reference_enrichment_fallback_total{job="notification-service"}[1h]))
+```
+
+```promql
+sum by (source) (increase(recipient_email_resolution_total{job="notification-service"}[1h]))
 ```
 
 Memoria disponible de la EC2, en proporción (`0.2` = 20 %):

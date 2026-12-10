@@ -68,6 +68,19 @@ const MAINTENANCE_DATA = {
   trigger_reason: 'MILEAGE_EXCEEDED',
 };
 
+// data del ejemplo real de G3 (CloudEvents com.fleetops.mantenimiento.preventivo.requerido).
+const PREVENTIVE_MAINTENANCE_DATA = {
+  orden_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+  mantenimiento_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+  vehiculo_id: '01960000-0000-7000-8000-000000000001',
+  tipo_mantenimiento: 'PREVENTIVO',
+  motivo: 'KILOMETRAJE_SUPERADO',
+  kilometraje_actual: 25400,
+  umbral_km: 10000,
+  dias_transcurridos: 195,
+  timestamp: '2026-12-09T23:57:00Z',
+};
+
 const FUEL_DATA = {
   fuel_record_id: 'FUEL-001',
   assignment_id: 'ASG-001',
@@ -95,7 +108,7 @@ const VALID_EVENTS = [
       severity: 'CRITICAL',
       recipients: ['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN'],
       subjectIncludes: ['[URGENTE]', 'Incidente grave'],
-      messageIncludes: ['INC-001', 'ASG-001', 'DRV-001'],
+      messageIncludes: ['INC-001', 'DRV-001'],
     },
   },
   {
@@ -149,6 +162,16 @@ const VALID_EVENTS = [
       severity: 'WARNING',
       recipients: ['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN'],
       messageIncludes: ['MAN-001', '150.000'],
+    },
+  },
+  {
+    event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+    data: PREVENTIVE_MAINTENANCE_DATA,
+    expected: {
+      type: 'MAINTENANCE',
+      severity: 'WARNING',
+      recipients: ['FLEET_ADMINISTRATOR', 'MAINTENANCE_TECHNICIAN'],
+      messageIncludes: ['755ea1b0-9f2b-42df-94b1-c87a12345678', '25.400', 'Kilometraje superado'],
     },
   },
   {
@@ -353,6 +376,25 @@ INVALID_EVENTS.push({
   name: 'mantenimiento con current_mileage negativo',
   event_type: 'preventive_maintenance_required_event',
   data: { ...MAINTENANCE_DATA, current_mileage: -1 },
+});
+
+const preventiveMaintenanceRequired = ['vehiculo_id', 'motivo', 'kilometraje_actual', 'umbral_km'];
+for (const field of preventiveMaintenanceRequired) {
+  INVALID_EVENTS.push({
+    name: `mantenimiento de G3 sin ${field}`,
+    event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+    data: without(PREVENTIVE_MAINTENANCE_DATA, field),
+  });
+}
+INVALID_EVENTS.push({
+  name: 'mantenimiento de G3 sin orden_id ni mantenimiento_id',
+  event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+  data: without(without(PREVENTIVE_MAINTENANCE_DATA, 'orden_id'), 'mantenimiento_id'),
+});
+INVALID_EVENTS.push({
+  name: 'mantenimiento de G3 con kilometraje_actual negativo',
+  event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+  data: { ...PREVENTIVE_MAINTENANCE_DATA, kilometraje_actual: -1 },
 });
 
 const fuelRequired = [

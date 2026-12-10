@@ -22,7 +22,7 @@ const buildIncidentHandler = ({ eventType, severity, kind, expectedIncidentSever
   eventType,
   references(envelope) {
     const data = parseEventData(incidentDataSchema, envelope.data, eventType);
-    return { vehicle_id: data.vehicle_id };
+    return { vehicle_id: data.vehicle_id, driver_id: data.driver_id };
   },
   buildPlan(envelope, context = {}) {
     const data = parseEventData(incidentDataSchema, envelope.data, eventType);
@@ -36,8 +36,8 @@ const buildIncidentHandler = ({ eventType, severity, kind, expectedIncidentSever
       vehicleId: data.vehicle_id,
       vehicle: context.display?.vehicle ?? null,
       incidentId: data.incident_id,
-      assignmentId: data.assignment_id,
       driverId: data.driver_id,
+      driver: context.display?.driver ?? null,
       description: data.description,
       reportedAt: data.reported_at,
     });

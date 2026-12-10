@@ -3,6 +3,8 @@
  *
  * Orden para un vehículo: memoria → vehicle_catalog fresco → GET /vehicles/{id} → dato viejo → null.
  * La placa de una asignación nueva sigue GET /assignment/{id} → vehicle_id → vehículo.
+ * El nombre de un conductor: memoria → driver_catalog (lo mantienen los eventos de G9 y el
+ * backfill) → GET /drivers/{id} → null. El resolver no escribe en driver_catalog.
  * Nunca lanza: cualquier fallo se convierte en fallback (el texto conserva el UUID) y en métrica.
  * Todo el enriquecimiento de un evento comparte un presupuesto de tiempo.
  */
@@ -14,6 +16,8 @@ const toDisplay = (vehicle) =>
   vehicle?.plate
     ? { plate: vehicle.plate, brand: vehicle.brand ?? null, model: vehicle.model ?? null }
     : null;
+
+const toDriverDisplay = (driver) => (driver?.full_name ? { full_name: driver.full_name } : null);
 
 const reasonFromError = (error) => {
   switch (error?.code) {
@@ -33,6 +37,7 @@ const reasonFromError = (error) => {
 const createReferenceResolver = ({
   referenceClient,
   vehicleCatalogRepository = null,
+  driverCatalogRepository = null,
   clock = { now: () => new Date() },
   metrics = null,
   logger = null,
@@ -43,6 +48,7 @@ const createReferenceResolver = ({
 }) => {
   const vehicleMemory = new Map();
   const assignmentMemory = new Map();
+  const driverMemory = new Map();
   const positiveTtlMs = Math.min(memoryTtlMs, vehicleCacheTtlMs);
 
   const nowMs = () => clock.now().getTime();
@@ -185,6 +191,46 @@ const createReferenceResolver = ({
     return lookupVehicle(vehicleId, signal);
   };
 
+  const readDriverCatalog = async (driverId) => {
+    if (!driverCatalogRepository) {
+      return null;
+    }
+    try {
+      return await driverCatalogRepository.findById(driverId);
+    } catch (error) {
+      logFailure({ driver_id: driverId }, error, 'No se pudo leer driver_catalog');
+      return null;
+    }
+  };
+
+  const lookupDriver = async (driverId, signal) => {
+    const memory = readMemory(driverMemory, driverId);
+    if (memory) {
+      countCache('driver', memory.value ? 'hit' : 'negative');
+      return memory.value ? { value: memory.value } : { value: null, reason: 'not_found' };
+    }
+
+    const stored = toDriverDisplay(await readDriverCatalog(driverId));
+    if (stored) {
+      countCache('driver', 'hit');
+      writeMemory(driverMemory, driverId, stored, positiveTtlMs);
+      return { value: stored };
+    }
+    countCache('driver', 'miss');
+
+    let driver;
+    try {
+      driver = await referenceClient.getDriver(driverId, { signal });
+    } catch (error) {
+      logFailure({ driver_id: driverId }, error, 'G9 no respondió; se usa fallback');
+      return { value: null, reason: reasonFromError(error) };
+    }
+
+    const display = toDriverDisplay(driver);
+    writeMemory(driverMemory, driverId, display, display ? positiveTtlMs : negativeCacheTtlMs);
+    return display ? { value: display } : { value: null, reason: 'not_found' };
+  };
+
   const withBudget = (operation, signal) =>
     new Promise((resolve) => {
       if (signal.aborted) {
@@ -202,8 +248,8 @@ const createReferenceResolver = ({
     });
 
   /**
-   * @param {{ vehicle_id?: string|null, new_assignment_id?: string|null }} references
-   * @returns {Promise<{ vehicle?: object, newAssignmentVehicle?: object }>}
+   * @param {{ vehicle_id?: string|null, new_assignment_id?: string|null, driver_id?: string|null }} references
+   * @returns {Promise<{ vehicle?: object, newAssignmentVehicle?: object, driver?: object }>}
    */
   const enrich = async (references = {}) => {
     const tasks = [];
@@ -215,6 +261,9 @@ const createReferenceResolver = ({
         'newAssignmentVehicle',
         (signal) => lookupAssignmentVehicle(references.new_assignment_id, signal),
       ]);
+    }
+    if (references.driver_id) {
+      tasks.push(['driver', (signal) => lookupDriver(references.driver_id, signal)]);
     }
     if (tasks.length === 0) {
       return {};
@@ -242,6 +291,7 @@ const createReferenceResolver = ({
     resolveVehicle: async (vehicleId) => (await lookupVehicle(vehicleId)).value,
     resolveAssignmentVehicle: async (assignmentId) =>
       (await lookupAssignmentVehicle(assignmentId)).value,
+    resolveDriver: async (driverId) => (await lookupDriver(driverId)).value,
   };
 };
 

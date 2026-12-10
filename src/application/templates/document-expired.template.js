@@ -6,10 +6,11 @@ const buildDocumentExpiredTemplate = ({
   ownerType,
   ownerId,
   ownerVehicle = null,
+  ownerDriver = null,
   expirationDate,
 }) => {
   const type = documentType ?? 'documento';
-  const owner = ownerTexts(ownerType, ownerId, ownerVehicle);
+  const owner = ownerTexts(ownerType, ownerId, ownerVehicle, ownerDriver);
   const expiration = expirationDate ?? 'fecha no disponible';
   const subject = `[FleetOps] Documento VENCIDO: ${type} de ${owner.short}`;
   const message = `El documento ${type} (${documentId}) del ${ownerLabel(

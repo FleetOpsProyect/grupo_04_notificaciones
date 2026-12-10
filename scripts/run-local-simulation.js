@@ -823,6 +823,7 @@ const main = async () => {
         },
         serviceBaseUrl: SERVICE_BASE_URL,
         gateway,
+        serviceLogLines: serviceStdout.lines,
         log,
       });
       process.stdout.write('\n=== Fase de referencia (Fases 1 y 2) ===\n');
