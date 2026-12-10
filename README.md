@@ -259,7 +259,7 @@ Contrato completo: `openapi/notification-service.yaml` (v1.5.0).
    `correlation_id` y `data`.
 2. El registry resuelve uno de los siete eventos con aviso (más el alias de combustible).
    Con `REFERENCE_EVENTS_ENABLED=true`, los tres eventos de conductores de G9 van antes a
-   `ProcessReferenceEvent` (sin alertas ni notificaciones; ver *Eventos de conductores de G9*).
+   `ProcessReferenceEvent` (sin alertas ni notificaciones; ver _Eventos de conductores de G9_).
 3. `ProcessDomainEvent` valida el sobre, resuelve el correo de cada destinatario con el directorio
    (`notification_recipients` / `driver_contacts`, fallback `RECIPIENT_*`) y, en una transacción, crea la
    alerta, sus notificaciones con el snapshot del correo, `processed_events/{event_id}` y los
@@ -323,7 +323,7 @@ test/
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
 - Las únicas llamadas HTTP salientes son los `GET` de solo lectura del enriquecimiento (G7/G9/G2),
-  apagadas por defecto y con fallback; ver *Enriquecimiento de referencias*.
+  apagadas por defecto y con fallback; ver _Enriquecimiento de referencias_.
 - Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
   UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
   100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
