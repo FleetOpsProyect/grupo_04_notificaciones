@@ -209,6 +209,48 @@ describe('templates', () => {
     expect(full.message).toContain('Orden: MAN-1');
   });
 
+  test('mantenimiento muestra los días transcurridos entre kilometraje y motivo', () => {
+    const base = {
+      currentMileage: 25400,
+      thresholdKm: 10000,
+      triggerReason: 'Kilometraje superado',
+      vehicleId: 'VEH-1',
+      maintenanceOrderId: 'ORD-1',
+    };
+    const withDays = buildMaintenanceRequiredTemplate({ ...base, daysElapsed: 195 });
+    expect(withDays.message.split('\n')).toEqual([
+      'Mantenimiento preventivo requerido para el vehículo VEH-1.',
+      'Kilometraje actual: 25.400 km (umbral: 10.000 km).',
+      'Días transcurridos: 195.',
+      'Motivo: Kilometraje superado.',
+      'Orden: ORD-1.',
+    ]);
+    expect(buildMaintenanceRequiredTemplate({ ...base, daysElapsed: 1200 }).message).toContain(
+      'Días transcurridos: 1.200.',
+    );
+  });
+
+  test('mantenimiento sin días transcurridos conserva el mensaje actual', () => {
+    const expected = [
+      'Mantenimiento preventivo requerido para el vehículo VEH-1.',
+      'Kilometraje actual: 12.345 km (umbral: 15.000 km).',
+      'Motivo: Kilometraje excedido.',
+      'Orden: MAN-1.',
+    ].join('\n');
+    const base = {
+      currentMileage: 12345,
+      thresholdKm: 15000,
+      triggerReason: 'Kilometraje excedido',
+      vehicleId: 'VEH-1',
+      maintenanceOrderId: 'MAN-1',
+    };
+    expect(buildMaintenanceRequiredTemplate(base).message).toBe(expected);
+    expect(buildMaintenanceRequiredTemplate({ ...base, daysElapsed: null }).message).toBe(expected);
+    expect(buildMaintenanceRequiredTemplate({ ...base, daysElapsed: Number.NaN }).message).toBe(
+      expected,
+    );
+  });
+
   test('notificación manual con referencia opcional', () => {
     const template = buildManualNotificationTemplate({
       type: Type.GENERAL,

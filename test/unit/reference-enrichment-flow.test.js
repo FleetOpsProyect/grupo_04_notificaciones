@@ -45,6 +45,24 @@ const ENVELOPES = {
         trigger_reason: 'MILEAGE_EXCEEDED',
       },
     }),
+  maintenanceCloudEvent: () =>
+    eventEnvelope({
+      event_id: 'evt-mpr-9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+      event_type: 'com.fleetops.mantenimiento.preventivo.requerido',
+      version: '1.0',
+      source: '/servicios/ms-mantenimiento',
+      data: {
+        orden_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+        mantenimiento_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+        vehiculo_id: 'VEH-001',
+        tipo_mantenimiento: 'PREVENTIVO',
+        motivo: 'KILOMETRAJE_SUPERADO',
+        kilometraje_actual: 25400,
+        umbral_km: 10000,
+        dias_transcurridos: 195,
+        timestamp: '2026-12-09T23:57:00Z',
+      },
+    }),
   documentExpiring: (owner = { owner_type: 'VEHICLE', owner_id: 'VEH-001' }) =>
     eventEnvelope({
       event_type: 'document_expiring_soon_event',
@@ -132,6 +150,19 @@ describe('enriquecimiento de plantillas', () => {
     expect(notifications[0].message).toContain(
       'Mantenimiento preventivo requerido para el vehículo ABC123 (Renault Logan).',
     );
+  });
+
+  test('mantenimiento de G3 (CloudEvents): placa en asunto y mensaje', async () => {
+    const client = fullClient();
+    const { notifications } = await run(ENVELOPES.maintenanceCloudEvent(), { client });
+    expect(client.calls).toEqual([{ kind: 'vehicle', id: 'VEH-001' }]);
+    expect(notifications).toHaveLength(2);
+    expect(notifications[0].subject).toBe('[FleetOps] Mantenimiento preventivo requerido: ABC123');
+    expect(notifications[0].message).toContain(
+      'Mantenimiento preventivo requerido para el vehículo ABC123 (Renault Logan).',
+    );
+    expect(notifications[0].message).not.toContain('VEH-001');
+    expect(notifications[0].reference_id).toBe('755ea1b0-9f2b-42df-94b1-c87a12345678');
   });
 
   test.each([
