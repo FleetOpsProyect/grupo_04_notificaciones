@@ -161,6 +161,7 @@ const envSchema = z
     REFERENCE_NEGATIVE_CACHE_TTL_MS: integer(60000, 1),
     REFERENCE_CB_FAILURE_THRESHOLD: integer(5, 1),
     REFERENCE_CB_RESET_MS: integer(30000, 1),
+    REFERENCE_EVENTS_ENABLED: boolean.default(false),
   })
   .superRefine((value, context) => {
     if (value.REFERENCE_ENRICHMENT_ENABLED) {
@@ -311,6 +312,9 @@ const loadConfig = (environment = process.env) => {
       negativeCacheTtlMs: value.REFERENCE_NEGATIVE_CACHE_TTL_MS,
       circuitBreakerThreshold: value.REFERENCE_CB_FAILURE_THRESHOLD,
       circuitBreakerResetMs: value.REFERENCE_CB_RESET_MS,
+    }),
+    referenceEvents: Object.freeze({
+      enabled: value.REFERENCE_EVENTS_ENABLED,
     }),
   });
 };

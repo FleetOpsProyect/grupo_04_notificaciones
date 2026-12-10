@@ -25,6 +25,9 @@ const {
 const {
   createVehicleCatalogFirestoreRepository,
 } = require('../adapters/out/firestore/vehicle-catalog.firestore.repository');
+const {
+  createReferenceFirestoreUnitOfWork,
+} = require('../adapters/out/firestore/reference.unit-of-work');
 const { createM2mTokenProvider } = require('../adapters/out/http/m2m-token.provider');
 const { createReferenceDataClient } = require('../adapters/out/http/reference-data.client');
 const { createReferenceResolver } = require('../application/services/reference-resolver');
@@ -58,6 +61,13 @@ const { createEventHandlerRegistry } = require('../application/handlers/event-ha
 const {
   createProcessDomainEventUseCase,
 } = require('../application/use-cases/process-domain-event.use-case');
+const {
+  createProcessReferenceEventUseCase,
+} = require('../application/use-cases/process-reference-event.use-case');
+const { createEventRouter } = require('../application/use-cases/route-event.use-case');
+const {
+  createReferenceHandlerRegistry,
+} = require('../application/handlers/reference/reference-handler.registry');
 const {
   createCreateManualNotificationUseCase,
 } = require('../application/use-cases/create-manual-notification.use-case');
@@ -210,6 +220,23 @@ const createContainer = (config) => {
     metrics,
     logger,
   });
+  // Eventos de referencia de G9 por la misma notifications_queue (REFERENCE_EVENTS_ENABLED).
+  const referenceEventsEnabled = config.referenceEvents?.enabled === true;
+  const referenceRegistry = referenceEventsEnabled ? createReferenceHandlerRegistry() : null;
+  const processReferenceEvent = referenceEventsEnabled
+    ? createProcessReferenceEventUseCase({
+        unitOfWork: createReferenceFirestoreUnitOfWork(firestore.db),
+        registry: referenceRegistry,
+        clock,
+        metrics,
+        logger,
+      })
+    : null;
+  const processEvent = createEventRouter({
+    processDomainEvent,
+    processReferenceEvent,
+    referenceRegistry,
+  });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
     recipientDirectory: creationRecipientDirectory,
@@ -283,7 +310,7 @@ const createContainer = (config) => {
     sqsClient,
     sqsConfig: config.sqs,
     queueUrl: config.sqs.queueUrl,
-    processDomainEvent,
+    processDomainEvent: processEvent,
     deadLetterPublisher,
     logger,
     metrics,
@@ -387,6 +414,8 @@ const createContainer = (config) => {
     },
     useCases: {
       processDomainEvent,
+      processReferenceEvent,
+      processEvent,
       createManualNotification,
       getNotificationStatus,
       listNotifications,
@@ -420,6 +449,7 @@ const createContainer = (config) => {
           event_publisher_enabled: Boolean(eventPublisher),
           cloudwatch_queue_age_enabled: Boolean(cloudWatchClient),
           reference_enrichment_enabled: Boolean(referenceClient),
+          reference_events_enabled: referenceEventsEnabled,
         },
         'Dependencias inicializadas',
       );

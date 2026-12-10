@@ -201,4 +201,38 @@ describe('Ciclo de vida del contenedor', () => {
     await container.start();
     await container.stop();
   });
+
+  test('con REFERENCE_EVENTS_ENABLED apagado el consumidor usa processDomainEvent', () => {
+    const container = createContainer(buildConfig());
+    expect(container.useCases.processReferenceEvent).toBeNull();
+    expect(container.useCases.processEvent).toBe(container.useCases.processDomainEvent);
+    expect(createSqsEventConsumer).toHaveBeenCalledWith(
+      expect.objectContaining({ processDomainEvent: container.useCases.processDomainEvent }),
+    );
+  });
+
+  test('con REFERENCE_EVENTS_ENABLED encendido enruta G9 al flujo de referencia', async () => {
+    const container = createContainer(buildConfig({ referenceEvents: { enabled: true } }));
+    expect(typeof container.useCases.processReferenceEvent).toBe('function');
+    expect(container.useCases.processEvent).not.toBe(container.useCases.processDomainEvent);
+    expect(createSqsEventConsumer).toHaveBeenCalledWith(
+      expect.objectContaining({ processDomainEvent: container.useCases.processEvent }),
+    );
+    mockFirestore.db.runTransaction.mockImplementationOnce(async (work) =>
+      work({
+        get: jest.fn(async () => ({ exists: false })),
+        set: jest.fn(),
+      }),
+    );
+    await expect(
+      container.useCases.processEvent({
+        event_id: '00000000-0000-4000-9000-000000000001',
+        event_type: 'driver_activated_event',
+        occurred_at: '2026-12-08T10:00:00Z',
+        source: 'driver',
+        correlation_id: 'corr-1',
+        data: { driver_id: 'driver-1', full_name: 'Demo', email: 'demo@example.com' },
+      }),
+    ).resolves.toMatchObject({ status: 'processed', driver_id: 'driver-1' });
+  });
 });

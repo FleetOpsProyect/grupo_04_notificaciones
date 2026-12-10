@@ -44,5 +44,10 @@ service cloud.firestore {
     match /vehicle_catalog/{vehicleId} {
       allow read, write: if false;
     }
+
+    // Catálogo de conductores (nombre y estado aproximado de G9). Solo Admin SDK/consola.
+    match /driver_catalog/{driverId} {
+      allow read, write: if false;
+    }
   }
 }

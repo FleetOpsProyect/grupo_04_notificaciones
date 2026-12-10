@@ -15,6 +15,7 @@ const createInMemoryState = () => ({
   notificationRecipients: new Map(),
   driverContacts: new Map(),
   vehicleCatalog: new Map(),
+  driverCatalog: new Map(),
 });
 
 const createInMemoryRepositories = (state = createInMemoryState()) => {
@@ -258,6 +259,9 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     async findById(driverId) {
       return state.driverContacts.get(driverId) ?? null;
     },
+    async save(contact) {
+      state.driverContacts.set(contact.driver_id, contact);
+    },
     async upsertFromEvent({
       driver_id: driverId,
       email,
@@ -313,6 +317,15 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     },
   };
 
+  const driverCatalog = {
+    async findById(driverId) {
+      return state.driverCatalog.get(driverId) ?? null;
+    },
+    async save(entry) {
+      state.driverCatalog.set(entry.driver_id, entry);
+    },
+  };
+
   return {
     alerts,
     notifications,
@@ -321,6 +334,7 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     notificationRecipients,
     driverContacts,
     vehicleCatalog,
+    driverCatalog,
   };
 };
 
@@ -349,7 +363,37 @@ const createInMemoryUnitOfWork = (state = createInMemoryState()) => {
   };
 };
 
+// Unidad de trabajo del flujo de referencia (G9): revierte processed_events, driver_catalog y
+// driver_contacts si el trabajo falla.
+const createInMemoryReferenceUnitOfWork = (state = createInMemoryState()) => {
+  const repositories = createInMemoryRepositories(state);
+  return {
+    state,
+    repositories,
+    async run(work) {
+      const snapshot = {
+        processedEvents: new Map(state.processedEvents),
+        driverCatalog: new Map(state.driverCatalog),
+        driverContacts: new Map(state.driverContacts),
+      };
+      try {
+        return await work({
+          processedEvents: repositories.processedEvents,
+          driverCatalog: repositories.driverCatalog,
+          driverContacts: repositories.driverContacts,
+        });
+      } catch (error) {
+        state.processedEvents = snapshot.processedEvents;
+        state.driverCatalog = snapshot.driverCatalog;
+        state.driverContacts = snapshot.driverContacts;
+        throw error;
+      }
+    },
+  };
+};
+
 module.exports = {
+  createInMemoryReferenceUnitOfWork,
   createInMemoryState,
   createInMemoryRepositories,
   createInMemoryUnitOfWork,

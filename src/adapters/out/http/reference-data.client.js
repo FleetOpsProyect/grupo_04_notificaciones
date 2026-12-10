@@ -26,6 +26,29 @@ const projectDriver = (body) => ({
   status: text(body?.status),
 });
 
+// Listado de G9 para el backfill: agrega full_name; sigue sin phone ni document_number.
+const projectDriverSummary = (body) => ({
+  id: text(body?.id),
+  full_name: text(body?.full_name),
+  email: text(body?.email),
+  status: text(body?.status),
+});
+
+const toNonNegativeInteger = (value, fallback) => {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+};
+
+const projectDriverPage = (body) => {
+  const content = Array.isArray(body?.content) ? body.content : [];
+  return {
+    items: content.map(projectDriverSummary).filter((item) => item.id),
+    page: toNonNegativeInteger(body?.page, null),
+    size: toNonNegativeInteger(body?.size, null),
+    total: toNonNegativeInteger(body?.total, null),
+  };
+};
+
 const projectAssignment = (body) => ({
   id: text(body?.id),
   vehicle_id: text(body?.vehicle_id),
@@ -198,6 +221,14 @@ const createReferenceDataClient = ({
       get(SERVICES.vehicles, idPath('/vehicles', vehicleId), projectVehicle, signal),
     getDriver: (driverId, { signal } = {}) =>
       get(SERVICES.drivers, idPath('/drivers', driverId), projectDriver, signal),
+    // GET /drivers?page=&size= (G9 pagina desde 0). Solo lo usa el backfill de conductores.
+    listDrivers: ({ page = 0, size = 100 } = {}, { signal } = {}) =>
+      get(
+        SERVICES.drivers,
+        `/drivers?page=${encodeURIComponent(String(page))}&size=${encodeURIComponent(String(size))}`,
+        projectDriverPage,
+        signal,
+      ),
     getAssignment: (assignmentId, { signal } = {}) =>
       get(SERVICES.assignments, idPath('/assignment', assignmentId), projectAssignment, signal),
     breakers,
@@ -208,6 +239,8 @@ module.exports = {
   createReferenceDataClient,
   projectVehicle,
   projectDriver,
+  projectDriverSummary,
+  projectDriverPage,
   projectAssignment,
   SERVICES,
 };

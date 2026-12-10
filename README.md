@@ -198,6 +198,27 @@ El enriquecimiento es un complemento y no una dependencia crítica:
 - No se envía `X-Gateway-Secret` a otros servicios. No se guardan ni registran en logs `phone`,
   `document_number`, tokens ni secretos.
 
+### Eventos de conductores de G9 (referencia)
+
+Con `REFERENCE_EVENTS_ENABLED=true`, los eventos `driver_activated_event`, `driver_blocked_event` y
+`driver_updated_event` que llegan por la misma `notifications_queue` (suscrita a
+`fleetops_driver_events`) actualizan datos de referencia **sin crear alertas, notificaciones ni
+eventos de outbox**. Con el flag apagado se ignoran como antes.
+
+- En una sola transacción: deduplicación por `processed_events`, `driver_catalog/{driver_id}`
+  (`full_name`, `active` aproximado: `activated` = `true`, `blocked` = `false`, `updated` lo conserva;
+  `last_event_*`) y `driver_contacts` con `source = EVENT`.
+- `email` es opcional en el evento: si falta o es inválido, se conserva el correo guardado. Los
+  contactos `ADMIN` no se sobrescriben y `active` del contacto no cambia (lo decide la consola).
+- Un evento con `occurred_at` anterior al último aplicado solo se marca procesado (`stale`).
+- Un dato inválido va a `notifications_dlq` (`INVALID_EVENT_DATA`); los fallos de Firestore se
+  reintentan como el resto de eventos. No requiere credenciales M2M.
+- Métrica: `reference_events_processed_total{event_type,result}` (`PROCESSED`, `DUPLICATE`, `STALE`).
+- Backfill único para los conductores que no cambien: `npm run backfill:drivers -- --dry-run` y luego
+  sin `--dry-run` (en la EC2: `docker exec <contenedor> node scripts/backfill-driver-contacts.js`).
+  Recorre `GET /drivers` con el token M2M, escribe `driver_catalog` y `driver_contacts`
+  (`source = API`), no pisa `ADMIN` ni contactos desactivados y es idempotente.
+
 ## Endpoints
 
 | Método | Ruta                                 | Descripción                                                                |
@@ -234,6 +255,8 @@ Contrato completo: `openapi/notification-service.yaml` (v1.5.0).
 1. SQS entrega un sobre con `event_id`, `event_type`, `version`, `occurred_at`, `source`,
    `correlation_id` y `data`.
 2. El registry resuelve uno de los siete eventos con aviso (más el alias de combustible).
+   Con `REFERENCE_EVENTS_ENABLED=true`, los tres eventos de conductores de G9 van antes a
+   `ProcessReferenceEvent` (sin alertas ni notificaciones; ver *Eventos de conductores de G9*).
 3. `ProcessDomainEvent` valida el sobre, resuelve el correo de cada destinatario con el directorio
    (`notification_recipients` / `driver_contacts`, fallback `RECIPIENT_*`) y, en una transacción, crea la
    alerta, sus notificaciones con el snapshot del correo, `processed_events/{event_id}` y los
@@ -260,6 +283,7 @@ npm run sqs:publish          # Publica un evento de prueba
 npm run firestore:event   # Inspecciona un evento procesado
 npm run firestore:cleanup # Elimina datos de un evento de prueba
 npm run firestore:indexes # Despliega los índices compuestos
+npm run backfill:drivers  # Backfill de driver_catalog/driver_contacts desde G9 (--dry-run)
 ```
 
 ## Estructura

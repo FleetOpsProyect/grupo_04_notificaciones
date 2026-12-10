@@ -118,6 +118,13 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     registers: [registry],
   });
 
+  const referenceEventsProcessed = new client.Counter({
+    name: 'reference_events_processed_total',
+    help: 'Eventos de referencia de G9 procesados por tipo y resultado (PROCESSED, DUPLICATE, STALE)',
+    labelNames: ['event_type', 'result'],
+    registers: [registry],
+  });
+
   const setReferenceCircuitBreakerState = (service, state) => {
     for (const value of ['closed', 'halfOpen', 'open']) {
       referenceCircuitBreakerState.set({ service, state: value }, value === state ? 1 : 0);
@@ -162,6 +169,7 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     recipientEmailResolution,
     referenceCircuitBreakerState,
     setReferenceCircuitBreakerState,
+    referenceEventsProcessed,
     middleware,
     contentType: registry.contentType,
     render: () => registry.metrics(),

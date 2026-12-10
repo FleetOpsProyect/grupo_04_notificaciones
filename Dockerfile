@@ -18,6 +18,8 @@ COPY package.json package-lock.json ./
 COPY src ./src
 COPY openapi ./openapi
 COPY scripts/email-smoke.js ./scripts/email-smoke.js
+COPY scripts/backfill-driver-contacts.js ./scripts/backfill-driver-contacts.js
+COPY scripts/lib/backfill-drivers.js ./scripts/lib/backfill-drivers.js
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
