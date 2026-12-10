@@ -1,5 +1,6 @@
 const { createMessageHandler } = require('../../src/adapters/in/sqs/sqs-event.consumer');
 const { ServiceUnavailableError } = require('../../src/domain/errors');
+const { createTestContext, createFakeReferenceClient } = require('../helpers/test-context');
 
 const validEnvelope = {
   event_id: '11111111-1111-4111-8111-111111111111',
@@ -154,5 +155,36 @@ describe('consumidor SQS', () => {
 
     await expect(handler(message)).rejects.toThrow('DLQ caída');
     expect(commandsOf(sqsClient, 'DeleteMessageCommand')).toHaveLength(0);
+  });
+  test('con G7/G9/G2 caídos el evento se procesa, se borra y no va a la DLQ', async () => {
+    const down = Object.assign(new Error('down'), { code: 'CIRCUIT_OPEN' });
+    const context = createTestContext({
+      referenceClient: createFakeReferenceClient({
+        vehicles: { 'VEH-001': down },
+        drivers: { 'DRV-001': down },
+      }),
+    });
+    const envelope = {
+      ...validEnvelope,
+      data: {
+        incident_id: 'INC-001',
+        assignment_id: 'ASG-001',
+        vehicle_id: 'VEH-001',
+        driver_id: 'DRV-001',
+        severity: 'severe',
+        description: 'Choque',
+        reported_at: '2026-10-28T09:50:00-05:00',
+      },
+    };
+    const { handler, message, sqsClient, deadLetterPublisher } = buildHarness({
+      processDomainEvent: context.useCases.processDomainEvent,
+      overrides: { Body: JSON.stringify(envelope) },
+    });
+
+    await handler(message);
+
+    expect(commandsOf(sqsClient, 'DeleteMessageCommand')).toHaveLength(1);
+    expect(deadLetterPublisher.publish).not.toHaveBeenCalled();
+    expect([...context.state.notifications.values()][0].subject).toContain('VEH-001');
   });
 });

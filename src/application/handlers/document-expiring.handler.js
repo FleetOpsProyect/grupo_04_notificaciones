@@ -29,7 +29,12 @@ const documentExpiringSchema = z
   })
   .passthrough();
 
-const buildPlan = (envelope) => {
+const references = (envelope) => {
+  const data = parseEventData(documentExpiringSchema, envelope.data, eventType);
+  return { vehicle_id: data.owner_type === 'VEHICLE' ? data.owner_id : null };
+};
+
+const buildPlan = (envelope, context = {}) => {
   const data = parseEventData(documentExpiringSchema, envelope.data, eventType);
   const template = buildDocumentExpiringTemplate({
     daysRemaining: data.days_remaining,
@@ -37,6 +42,7 @@ const buildPlan = (envelope) => {
     documentType: data.document_type,
     ownerType: data.owner_type,
     ownerId: data.owner_id,
+    ownerVehicle: data.owner_type === 'VEHICLE' ? (context.display?.vehicle ?? null) : null,
     expirationDate: data.expiration_date,
   });
   const { notifications, recipientContacts, warnings } = buildDocumentNotifications({
@@ -60,4 +66,4 @@ const buildPlan = (envelope) => {
   });
 };
 
-module.exports = { eventType, buildPlan, documentExpiringSchema };
+module.exports = { eventType, buildPlan, references, documentExpiringSchema };

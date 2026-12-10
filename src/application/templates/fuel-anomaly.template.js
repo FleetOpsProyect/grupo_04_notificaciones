@@ -1,3 +1,5 @@
+const { vehicleLabel, vehicleDetail } = require('./vehicle-label');
+
 const formatDecimal = (value) => {
   if (!Number.isFinite(value)) {
     return null;
@@ -11,13 +13,14 @@ const formatDecimal = (value) => {
 const buildFuelAnomalyTemplate = ({
   fuelRecordId,
   vehicleId,
+  vehicle = null,
   efficiency,
   averageEfficiency,
   totalCost,
 }) => {
-  const subject = `[FleetOps] Consumo anómalo en el vehículo ${vehicleId}`;
+  const subject = `[FleetOps] Consumo anómalo en el vehículo ${vehicleLabel(vehicle, vehicleId)}`;
   const message =
-    `Consumo anómalo en el vehículo ${vehicleId}: ${formatDecimal(efficiency)} km/gal ` +
+    `Consumo anómalo en el vehículo ${vehicleDetail(vehicle, vehicleId)}: ${formatDecimal(efficiency)} km/gal ` +
     `frente a un promedio de ${formatDecimal(averageEfficiency)} km/gal. ` +
     `Tanqueo: ${fuelRecordId}. Costo: ${formatDecimal(totalCost)} COP.`;
   return { subject, message };

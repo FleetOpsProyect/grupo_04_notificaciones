@@ -144,9 +144,12 @@ Comandos:
 npm ci
 npm run simulate:local          # levanta infraestructura, simula y limpia
 npm run simulate:local -- --keep # deja LocalStack y Firestore Emulator en ejecución
+npm run simulate:reference       # igual, con enriquecimiento y eventos de G9 activados
 ```
 
 Resultados esperados: `11` notificaciones `SENT` (2 de incidente grave, 1 de incidente leve, 1 de asignación, 2 de documento de conductor por vencer, 1 de documento de vehículo vencido, 2 de mantenimiento y 2 de combustible), `11` eventos de outbox `notification_created_event` en `PUBLISHED`, `+2` en `critical_alerts_pending` y `2` mensajes en la DLQ (`INVALID_ENVELOPE` e `INVALID_EVENT_DATA`). El propio orquestador falla con código distinto de cero si alguna verificación no se cumple.
+
+`npm run simulate:reference` corre lo mismo con `REFERENCE_ENRICHMENT_ENABLED=true` y `REFERENCE_EVENTS_ENABLED=true` contra un Cognito/API Gateway falso en `127.0.0.1` (`scripts/lib/fake-reference-gateway.js`; fuera de producción las URL de referencia aceptan `http` solo hacia loopback). Además de los escenarios anteriores verifica: placa en documento y combustible, correo del conductor resuelto por G9 y guardado con `source = API`, placa de `new_assignment_id`, fallback al UUID con G7 respondiendo `500` sin pasar por la DLQ, los tres eventos de G9 (uno por el topic SNS), evento viejo `STALE`, duplicado, contacto `ADMIN` intacto, evento inválido en la DLQ con `INVALID_EVENT_DATA`, cero alertas por eventos de G9, el backfill y que todas las consultas llevan Bearer y ninguna `X-Gateway-Secret`.
 
 Limpieza: el servicio se detiene siempre; use `--keep` si necesita inspeccionar las colas o el emulador después de la corrida. La simulación nunca usa el proyecto real de Firebase ni credenciales reales.
 
@@ -163,6 +166,61 @@ queda `FAILED` con `RECIPIENT_NOT_CONFIGURED` sin perder la alerta.
 El aviso al conductor aplica a documentos con `owner_type = DRIVER` (Administrador + conductor) y a
 combustible cuando el evento trae `driver_id`. Los incidentes no notifican al conductor y la asignación
 interrumpida sigue notificando al empleado con `employee_email` (guarda `recipient_user_id = employee_id`).
+
+### Enriquecimiento de referencias (G7/G9/G2)
+
+Con `REFERENCE_ENRICHMENT_ENABLED=true` el servicio consulta, solo con `GET` y a través del API Gateway,
+datos que los eventos no traen. Usa un token M2M de Cognito (`client_credentials`), que guarda en
+memoria y renueva 5 minutos antes de que venza:
+
+- **Vehículos (G7, `GET /vehicles/{id}`):** la placa va en el asunto y `placa (marca modelo)` en el
+  mensaje de combustible, incidentes, mantenimiento, documentos de vehículo y asignación interrumpida.
+  La caché es `vehicle_catalog/{vehicle_id}` en Firestore (TTL `REFERENCE_VEHICLE_CACHE_TTL_MS`), más
+  una caché en memoria.
+- **Asignación nueva (G2, `GET /assignment/{id}`):** con `new_assignment_id` se obtiene el `vehicle_id`
+  y su placa.
+- **Correo del conductor (G9, `GET /drivers/{id}`):** solo si el evento no trae `driver_email` y no
+  hay correo en `driver_contacts`. Aplica también a `POST /notifications` con rol `DRIVER`. El correo
+  se guarda en `driver_contacts` con `source = API` y se refresca pasado
+  `REFERENCE_DRIVER_CACHE_TTL_MS`. Los contactos `ADMIN` no se sobrescriben y, si un contacto está
+  desactivado (`active = false`), no se consulta G9.
+
+El enriquecimiento es un complemento y no una dependencia crítica:
+
+- Cada consulta tiene timeout (`REFERENCE_HTTP_TIMEOUT_MS`), hay un Circuit Breaker por servicio y
+  todo el evento tiene un presupuesto total (`REFERENCE_ENRICHMENT_BUDGET_MS`).
+- Si G7/G9/G2 fallan, la notificación se crea como antes (UUID en el texto, o `FAILED` /
+  `400 RECIPIENT_NOT_CONFIGURED` si no hay correo) y el evento **no** va a la DLQ.
+- Las consultas ocurren fuera de la transacción y no se hacen para eventos inválidos ni duplicados.
+- Con el flag apagado no se crea ningún cliente HTTP y el comportamiento es idéntico al anterior.
+- `API_GATEWAY_URL`, `M2M_TOKEN_URL`, `M2M_CLIENT_ID` y `M2M_CLIENT_SECRET` solo son obligatorias con
+  el flag activo.
+- Métricas: `reference_http_requests_total`, `reference_cache_total`,
+  `reference_enrichment_fallback_total`, `recipient_email_resolution_total` y
+  `reference_circuit_breaker_state`.
+- No se envía `X-Gateway-Secret` a otros servicios. No se guardan ni registran en logs `phone`,
+  `document_number`, tokens ni secretos.
+
+### Eventos de conductores de G9 (referencia)
+
+Con `REFERENCE_EVENTS_ENABLED=true`, los eventos `driver_activated_event`, `driver_blocked_event` y
+`driver_updated_event` que llegan por la misma `notifications_queue` (suscrita a
+`fleetops_driver_events`) actualizan datos de referencia **sin crear alertas, notificaciones ni
+eventos de outbox**. Con el flag apagado se ignoran como antes.
+
+- En una sola transacción: deduplicación por `processed_events`, `driver_catalog/{driver_id}`
+  (`full_name`, `active` aproximado: `activated` = `true`, `blocked` = `false`, `updated` lo conserva;
+  `last_event_*`) y `driver_contacts` con `source = EVENT`.
+- `email` es opcional en el evento: si falta o es inválido, se conserva el correo guardado. Los
+  contactos `ADMIN` no se sobrescriben y `active` del contacto no cambia (lo decide la consola).
+- Un evento con `occurred_at` anterior al último aplicado solo se marca procesado (`stale`).
+- Un dato inválido va a `notifications_dlq` (`INVALID_EVENT_DATA`); los fallos de Firestore se
+  reintentan como el resto de eventos. No requiere credenciales M2M.
+- Métrica: `reference_events_processed_total{event_type,result}` (`PROCESSED`, `DUPLICATE`, `STALE`).
+- Backfill único para los conductores que no cambien: `npm run backfill:drivers -- --dry-run` y luego
+  sin `--dry-run` (en la EC2: `docker exec <contenedor> node scripts/backfill-driver-contacts.js`).
+  Recorre `GET /drivers` con el token M2M, escribe `driver_catalog` y `driver_contacts`
+  (`source = API`), no pisa `ADMIN` ni contactos desactivados y es idempotente.
 
 ## Endpoints
 
@@ -200,6 +258,8 @@ Contrato completo: `openapi/notification-service.yaml` (v1.5.0).
 1. SQS entrega un sobre con `event_id`, `event_type`, `version`, `occurred_at`, `source`,
    `correlation_id` y `data`.
 2. El registry resuelve uno de los siete eventos con aviso (más el alias de combustible).
+   Con `REFERENCE_EVENTS_ENABLED=true`, los tres eventos de conductores de G9 van antes a
+   `ProcessReferenceEvent` (sin alertas ni notificaciones; ver _Eventos de conductores de G9_).
 3. `ProcessDomainEvent` valida el sobre, resuelve el correo de cada destinatario con el directorio
    (`notification_recipients` / `driver_contacts`, fallback `RECIPIENT_*`) y, en una transacción, crea la
    alerta, sus notificaciones con el snapshot del correo, `processed_events/{event_id}` y los
@@ -226,6 +286,7 @@ npm run sqs:publish          # Publica un evento de prueba
 npm run firestore:event   # Inspecciona un evento procesado
 npm run firestore:cleanup # Elimina datos de un evento de prueba
 npm run firestore:indexes # Despliega los índices compuestos
+npm run backfill:drivers  # Backfill de driver_catalog/driver_contacts desde G9 (--dry-run)
 ```
 
 ## Estructura
@@ -261,6 +322,8 @@ test/
   `SQS -> Firestore -> scheduler -> correo console -> outbox -> SNS` funciona. Los 9 índices
   compuestos están creados y en `READY`; la cuenta de servicio no tiene permiso para crearlos por script.
 - La autenticación/RBAC se delega al API Gateway; este servicio no valida JWT.
+- Las únicas llamadas HTTP salientes son los `GET` de solo lectura del enriquecimiento (G7/G9/G2),
+  apagadas por defecto y con fallback; ver _Enriquecimiento de referencias_.
 - Los errores de cliente no se reportan como caída de dependencia (F6-08): textos con surrogates
   UTF-16 no emparejados responden `400` (`INVALID_UNICODE`) sin llegar a Firestore; cuerpo mayor a
   100 kB responde `413`; charset o `Content-Encoding` no soportados responden `415`; un dato rechazado
@@ -363,12 +426,13 @@ La EC2 usa la Elastic IP `3.136.91.254`. El tráfico entra por API Gateway (Cogn
 
 ### Security group
 
-- `22/tcp` desde GitHub Actions (o SSM en lugar de SSH).
+- `22/tcp` desde `0.0.0.0/0` (riesgo aceptado; no se endurece por decisión del equipo).
 - `80/tcp` desde Internet para Certbot y la redirección a HTTPS.
 - `443/tcp` desde Internet para API Gateway y las verificaciones con header.
 - `3000/tcp` no se abre en el Security Group: el contenedor solo escucha en `127.0.0.1:3000` y Prometheus lo consulta por loopback.
+- `18080/tcp` y `19100/tcp` no se abren: las reglas heredadas de `cAdvisor`/`node-exporter` se retiraron el 2026-12-08.
 - `3001/tcp` (Grafana), `9090/tcp` (Prometheus) y `9100/tcp` (node_exporter) tampoco se abren: escuchan en `127.0.0.1` y Grafana se consulta por túnel SSH.
-- Salida `443/tcp` hacia SQS, SNS, Firestore y Docker Hub; `587/tcp` o `465/tcp` hacia Gmail SMTP.
+- Salida sin restricción (`0.0.0.0/0`, todos los protocolos).
 
 ### Monitoreo
 
@@ -395,7 +459,7 @@ Las reglas de ramas, commits y pull requests están en `CONTRIBUTING.md`.
 - Arquitectura vigente: `docs/arquitectura/descripcion_arquitectura_notificaciones_G04-V1.6.md`
 - DAS V1.6 (vigente para contratos/API desde el 2026-12-05; broker SNS/SQS estándar): `docs/fuentes/G04_DAS_Notificaciones_V1.6.docx` (con `das_v16.txt` y `G04_DAS_Notificaciones_V1.6.pdf` como derivados). La arquitectura V1.6 describe la implementación vigente.
 - V1.5 FIFO y V1.5 Estándar (históricas, no normativas): `docs/archive/V1.5/` con los sufijos `_FIFO` y `_Estandar` (`G04_DAS_Notificaciones_V1.5_FIFO.docx/pdf`, `G04_DAS_Notificaciones_V1.5_Estandar.docx/pdf`, `das_v15_FIFO.txt` y `das_v15_Estandar.txt`).
-- Product Backlog vigente: `docs/fuentes/G04_20261205_ProductBacklog_FleetOps_Notificaciones_V1.8.xlsx` (broker SNS/SQS estándar). La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
+- Product Backlog vigente: `docs/fuentes/G04_20261207_ProductBacklog_FleetOps_Notificaciones_V1.9.xlsx` (broker SNS/SQS estándar; agrega BC-14 a BC-17 de F6–F8). La V1.8 queda histórica en `docs/fuentes/`. La V1.7 FIFO queda histórica en `docs/archive/V1.5/G04_20261202_ProductBacklog_FleetOps_Notificaciones_V1.7_FIFO.xlsx`.
 - Plan de destinatarios dinámicos: `docs/plan-destinatarios-dinamicos.md`
 - Operación y CD: `docs/operacion/estado-despliegue-cd.md`
 - Historial de cambios: `docs/historial/changelog-arquetipo-sqs-sns.md`

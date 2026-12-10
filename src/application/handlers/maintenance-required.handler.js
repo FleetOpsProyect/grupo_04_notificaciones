@@ -23,13 +23,19 @@ const TRIGGER_REASON_LABELS = Object.freeze({
 const describeTriggerReason = (triggerReason) =>
   TRIGGER_REASON_LABELS[triggerReason] ?? triggerReason;
 
-const buildPlan = (envelope) => {
+const references = (envelope) => {
+  const data = parseEventData(maintenanceSchema, envelope.data, eventType);
+  return { vehicle_id: data.vehicle_id };
+};
+
+const buildPlan = (envelope, context = {}) => {
   const data = parseEventData(maintenanceSchema, envelope.data, eventType);
   const template = buildMaintenanceRequiredTemplate({
     currentMileage: data.current_mileage,
     thresholdKm: data.threshold_km,
     triggerReason: describeTriggerReason(data.trigger_reason),
     vehicleId: data.vehicle_id,
+    vehicle: context.display?.vehicle ?? null,
     maintenanceOrderId: data.maintenance_order_id,
   });
   return createNotificationPlan({
@@ -55,6 +61,7 @@ const buildPlan = (envelope) => {
 module.exports = {
   eventType,
   buildPlan,
+  references,
   maintenanceSchema,
   TRIGGER_REASON_LABELS,
   describeTriggerReason,

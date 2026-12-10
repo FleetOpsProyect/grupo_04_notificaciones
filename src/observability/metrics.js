@@ -87,6 +87,50 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     registers: [registry],
   });
 
+  const referenceHttpRequests = new client.Counter({
+    name: 'reference_http_requests_total',
+    help: 'Consultas HTTP de referencia (G7/G9/G2) por servicio y resultado',
+    labelNames: ['service', 'result'],
+    registers: [registry],
+  });
+  const referenceCache = new client.Counter({
+    name: 'reference_cache_total',
+    help: 'Resultado de la caché de referencia por tipo (hit, miss, stale, negative)',
+    labelNames: ['type', 'result'],
+    registers: [registry],
+  });
+  const referenceEnrichmentFallback = new client.Counter({
+    name: 'reference_enrichment_fallback_total',
+    help: 'Enriquecimientos que usaron el dato original (UUID o correo actual) por motivo',
+    labelNames: ['reason'],
+    registers: [registry],
+  });
+  const recipientEmailResolution = new client.Counter({
+    name: 'recipient_email_resolution_total',
+    help: 'Origen del correo resuelto para notificaciones de conductor',
+    labelNames: ['source'],
+    registers: [registry],
+  });
+  const referenceCircuitBreakerState = new client.Gauge({
+    name: 'reference_circuit_breaker_state',
+    help: 'Estado del Circuit Breaker por servicio de referencia',
+    labelNames: ['service', 'state'],
+    registers: [registry],
+  });
+
+  const referenceEventsProcessed = new client.Counter({
+    name: 'reference_events_processed_total',
+    help: 'Eventos de referencia de G9 procesados por tipo y resultado (PROCESSED, DUPLICATE, STALE)',
+    labelNames: ['event_type', 'result'],
+    registers: [registry],
+  });
+
+  const setReferenceCircuitBreakerState = (service, state) => {
+    for (const value of ['closed', 'halfOpen', 'open']) {
+      referenceCircuitBreakerState.set({ service, state: value }, value === state ? 1 : 0);
+    }
+  };
+
   const setCircuitBreakerState = (state) => {
     for (const value of ['closed', 'halfOpen', 'open']) {
       circuitBreakerState.set({ state: value }, value === state ? 1 : 0);
@@ -119,6 +163,13 @@ const createMetrics = ({ registry = new client.Registry() } = {}) => {
     notificationsCreatedByEvent,
     outboxDead,
     manualNotificationsRejected,
+    referenceHttpRequests,
+    referenceCache,
+    referenceEnrichmentFallback,
+    recipientEmailResolution,
+    referenceCircuitBreakerState,
+    setReferenceCircuitBreakerState,
+    referenceEventsProcessed,
     middleware,
     contentType: registry.contentType,
     render: () => registry.metrics(),

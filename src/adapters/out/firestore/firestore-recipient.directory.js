@@ -104,6 +104,38 @@ const createFirestoreRecipientDirectory = ({
     return resolution;
   };
 
+  /**
+   * Estado del contacto del conductor sin caché, para el directorio remoto:
+   * distingue inexistente, inactivo (desactivado por un admin) y encontrado.
+   * Un fallo de Firestore se reporta como 'unknown' para no consultar G9 a ciegas.
+   */
+  const resolveDriverContact = async (driverId) => {
+    if (!driverId) {
+      return { status: 'missing', email: null, source: null, updated_at: null };
+    }
+    try {
+      const contact = await driverContactRepository.findById(driverId);
+      if (!contact) {
+        return { status: 'missing', email: null, source: null, updated_at: null };
+      }
+      if (contact.active !== true) {
+        return { status: 'inactive', email: null, source: contact.source, updated_at: null };
+      }
+      if (!isUsableEmail(contact.email)) {
+        return { status: 'missing', email: null, source: contact.source, updated_at: null };
+      }
+      return {
+        status: 'found',
+        email: contact.email,
+        source: contact.source ?? null,
+        updated_at: contact.updated_at ?? null,
+      };
+    } catch (error) {
+      logFailure({ driver_id: driverId }, error);
+      return { status: 'unknown', email: null, source: null, updated_at: null };
+    }
+  };
+
   const resolveWithSource = async (role, notification = {}) => {
     if (isUsableEmail(notification?.recipient_email)) {
       return { email: notification.recipient_email, source: null };
@@ -128,6 +160,7 @@ const createFirestoreRecipientDirectory = ({
       return resolution.email;
     },
     resolveWithSource,
+    resolveDriverContact,
   };
 };
 

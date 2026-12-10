@@ -1,19 +1,20 @@
-const { ownerLabel } = require('./document-expiring.template');
+const { ownerLabel, ownerTexts } = require('./document-expiring.template');
 
 const buildDocumentExpiredTemplate = ({
   documentId,
   documentType,
   ownerType,
   ownerId,
+  ownerVehicle = null,
   expirationDate,
 }) => {
   const type = documentType ?? 'documento';
-  const owner = ownerId ?? 'propietario';
+  const owner = ownerTexts(ownerType, ownerId, ownerVehicle);
   const expiration = expirationDate ?? 'fecha no disponible';
-  const subject = `[FleetOps] Documento VENCIDO: ${type} de ${owner}`;
+  const subject = `[FleetOps] Documento VENCIDO: ${type} de ${owner.short}`;
   const message = `El documento ${type} (${documentId}) del ${ownerLabel(
     ownerType,
-  )} ${owner} venció el ${expiration}. Registra su renovación para reactivarlo.`;
+  )} ${owner.long} venció el ${expiration}. Registra su renovación para reactivarlo.`;
   return { subject, message };
 };
 

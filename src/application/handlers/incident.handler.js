@@ -20,7 +20,11 @@ const incidentDataSchema = z
 
 const buildIncidentHandler = ({ eventType, severity, kind, expectedIncidentSeverity }) => ({
   eventType,
-  buildPlan(envelope) {
+  references(envelope) {
+    const data = parseEventData(incidentDataSchema, envelope.data, eventType);
+    return { vehicle_id: data.vehicle_id };
+  },
+  buildPlan(envelope, context = {}) {
     const data = parseEventData(incidentDataSchema, envelope.data, eventType);
     if (data.severity !== expectedIncidentSeverity) {
       throw new InvalidDataError('La severidad del evento no coincide con su tipo', [
@@ -30,6 +34,7 @@ const buildIncidentHandler = ({ eventType, severity, kind, expectedIncidentSever
     const template = buildIncidentReportTemplate({
       kind,
       vehicleId: data.vehicle_id,
+      vehicle: context.display?.vehicle ?? null,
       incidentId: data.incident_id,
       assignmentId: data.assignment_id,
       driverId: data.driver_id,
