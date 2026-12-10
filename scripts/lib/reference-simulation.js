@@ -32,16 +32,31 @@ const SIM = Object.freeze({
   vehicleNew: 'veh-sim-new',
   vehicleFail: 'veh-sim-fail',
   assignmentNew: 'asg-sim-new',
-  driverHttp: 'drv-sim-http',
+  // UUID real para comprobar que los correos no lo muestran cuando G9 da el nombre.
+  driverHttp: '3f6c2a9e-8b1d-4c7a-9e2f-5d4b3a2c1e0f',
+  driverHttpName: 'Ana Prueba',
   driverG9: 'drv-sim-g9',
   driverAdmin: 'drv-sim-admin',
   driverBackfill: 'drv-sim-backfill',
   driverNoEmail: 'drv-sim-noemail',
 });
 
-const DRIVER_FIXTURE = (id, email, status = 'ACTIVE') => ({
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+const parseLogLine = (line) => {
+  if (!line) {
+    return null;
+  }
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+};
+
+const DRIVER_FIXTURE = (id, email, status = 'ACTIVE', fullName = `Conductor ${id}`) => ({
   id,
-  full_name: `Conductor ${id}`,
+  full_name: fullName,
   document_number: '0000000000',
   phone: '0000000000',
   email,
@@ -69,7 +84,12 @@ const createSimulationGateway = () =>
       },
     },
     drivers: {
-      [SIM.driverHttp]: DRIVER_FIXTURE(SIM.driverHttp, 'drv-sim-http@example.invalid'),
+      [SIM.driverHttp]: DRIVER_FIXTURE(
+        SIM.driverHttp,
+        'drv-sim-http@example.invalid',
+        'ACTIVE',
+        SIM.driverHttpName,
+      ),
       [SIM.driverBackfill]: DRIVER_FIXTURE(SIM.driverBackfill, 'drv-sim-backfill@example.invalid'),
       [SIM.driverAdmin]: DRIVER_FIXTURE(SIM.driverAdmin, 'drv-sim-admin-g9@example.invalid'),
       [SIM.driverNoEmail]: DRIVER_FIXTURE(SIM.driverNoEmail, null, 'BLOCKED'),
@@ -128,6 +148,7 @@ const runReferenceSimulation = async ({
   awsConfig,
   serviceBaseUrl,
   gateway,
+  serviceLogLines = [],
   log = () => {},
 }) => {
   const failures = [];
@@ -215,7 +236,7 @@ const runReferenceSimulation = async ({
       document_type: 'DRIVER_LICENSE',
       owner_type: 'DRIVER',
       owner_id: SIM.driverHttp,
-      expiration_date: new Date(Date.now() + 7 * 86400000).toISOString(),
+      expiration_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
       threshold_days: 30,
       days_remaining: 7,
     },
@@ -303,29 +324,57 @@ const runReferenceSimulation = async ({
     'Fase 1: el mensaje de la asignación no muestra la placa de new_assignment_id.',
   );
 
-  const driverName = `Conductor ${SIM.driverHttp}`;
+  const driverName = SIM.driverHttpName;
   const driverDocumentNotifications = await waitFor(
     async () => sentAll(await byReference(driverDocumentEvent.data.document_id), 2),
     { label: 'licencia con nombre del conductor' },
   );
-  check(
-    driverDocumentNotifications.every(
-      (item) => item.subject.includes(driverName) && !item.subject.includes(SIM.driverHttp + ' '),
-    ),
-    `Fase 1: la licencia no muestra el nombre del conductor: "${driverDocumentNotifications[0].subject}".`,
-  );
-
   const incidentNotifications = await waitFor(
     async () => sentAll(await byReference(incidentEvent.data.incident_id), 2),
     { label: 'incidente con nombre del conductor' },
   );
+
+  // Correos enviados (EMAIL_PROVIDER=console): se buscan en el log del servicio por notification_id.
+  const sentEmails = (notifications) =>
+    notifications.map((item) => {
+      const line = serviceLogLines.find(
+        (entry) =>
+          entry.includes('Correo simulado en consola') && entry.includes(item.notification_id),
+      );
+      const logged = parseLogLine(line);
+      return {
+        role: item.recipient_role,
+        sent: Boolean(logged),
+        subject: logged?.subject ?? null,
+        message: item.message,
+      };
+    });
+  const driverDocumentEmails = sentEmails(driverDocumentNotifications);
+  const incidentEmails = sentEmails(incidentNotifications);
+
   check(
-    incidentNotifications.every(
-      (item) =>
-        item.message.includes(`(conductor ${driverName})`) &&
-        !item.message.includes(incidentEvent.data.assignment_id),
+    [...driverDocumentEmails, ...incidentEmails].every((email) => email.sent),
+    'Fase 1: no se encontró el envío del correo de la licencia o del incidente en el log.',
+  );
+  check(
+    driverDocumentEmails.every(
+      (email) =>
+        email.subject?.includes(driverName) &&
+        !UUID_PATTERN.test(email.subject) &&
+        email.message.includes(`del conductor ${driverName}`) &&
+        !email.message.includes(SIM.driverHttp),
     ),
-    'Fase 1: el incidente debe mostrar el nombre del conductor y no el id de asignación.',
+    `Fase 1: el correo de la licencia muestra el UUID o no muestra el nombre: "${driverDocumentEmails[0]?.subject}".`,
+  );
+  check(
+    incidentEmails.every(
+      (email) =>
+        !UUID_PATTERN.test(email.subject ?? '') &&
+        email.message.includes(`(conductor ${driverName})`) &&
+        !email.message.includes(SIM.driverHttp) &&
+        !email.message.includes(incidentEvent.data.assignment_id),
+    ),
+    'Fase 1: el correo del incidente muestra el UUID del conductor o el id de asignación.',
   );
 
   const failingNotifications = await waitFor(
@@ -349,8 +398,7 @@ const runReferenceSimulation = async ({
     driver_contact_source: httpContact?.source ?? null,
     assignment_mentions_new_plate: assignmentNotifications[0].message.includes('NEW456'),
     g7_failure_fallback_subject: failingNotifications[0].subject,
-    driver_document_subject: driverDocumentNotifications[0].subject,
-    incident_message_first_line: incidentNotifications[0].message.split('\n')[0],
+    emails_sent_without_driver_uuid: [...driverDocumentEmails, ...incidentEmails],
   };
 
   // ---------- Fase 2: eventos de G9 ----------
