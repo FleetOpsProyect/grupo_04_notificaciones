@@ -78,7 +78,8 @@ const createCreateManualNotificationUseCase = ({
         recipient_user_id: recipientUserId,
         recipient_email: null,
       });
-      // Mismo mensaje genérico para contacto inexistente, inactivo o sin correo (F6-05).
+      metrics?.recipientEmailResolution?.inc({ source: resolution.source ?? 'NONE' });
+      // Mismo mensaje genérico para contacto inexistente, inactivo, sin correo o G9 caído (F6-05).
       if (!resolution.email) {
         throw rejectRecipient(
           'RECIPIENT_NOT_CONFIGURED',

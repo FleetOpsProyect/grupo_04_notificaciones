@@ -29,6 +29,32 @@ const {
 const {
   createFirestoreRecipientDirectory,
 } = require('../../src/adapters/out/firestore/firestore-recipient.directory');
+const {
+  createRemoteRecipientDirectory,
+} = require('../../src/adapters/out/directory/remote-recipient.directory');
+const { createReferenceResolver } = require('../../src/application/services/reference-resolver');
+
+/**
+ * Cliente de referencia falso (G7/G9/G2). Cada mapa: id → respuesta proyectada,
+ * null (404) o un Error (fallo). Registra las llamadas para verificar que no hubo HTTP.
+ */
+const createFakeReferenceClient = ({ vehicles = {}, drivers = {}, assignments = {} } = {}) => {
+  const calls = [];
+  const answer = (kind, table, id) => {
+    calls.push({ kind, id });
+    const value = Object.prototype.hasOwnProperty.call(table, id) ? table[id] : null;
+    if (value instanceof Error) {
+      return Promise.reject(value);
+    }
+    return Promise.resolve(value);
+  };
+  return {
+    calls,
+    getVehicle: jest.fn((id) => answer('vehicle', vehicles, id)),
+    getDriver: jest.fn((id) => answer('driver', drivers, id)),
+    getAssignment: jest.fn((id) => answer('assignment', assignments, id)),
+  };
+};
 
 const FIXED_NOW = new Date('2026-10-22T15:00:00.000Z');
 
@@ -51,6 +77,10 @@ const createTestMetrics = () => ({
   notificationsCreatedByEvent: { inc: jest.fn() },
   outboxDead: { inc: jest.fn() },
   manualNotificationsRejected: { inc: jest.fn() },
+  referenceHttpRequests: { inc: jest.fn() },
+  referenceCache: { inc: jest.fn() },
+  referenceEnrichmentFallback: { inc: jest.fn() },
+  recipientEmailResolution: { inc: jest.fn() },
   setCircuitBreakerState: jest.fn(),
 });
 
@@ -66,6 +96,8 @@ const createTestContext = ({
     MAINTENANCE_TECHNICIAN: 'tecnico@example.com',
     MANAGEMENT: 'gerencia@example.com',
   },
+  referenceClient = null,
+  referenceOptions = {},
 } = {}) => {
   let sequence = 0;
   const idGenerator = () => {
@@ -82,12 +114,35 @@ const createTestContext = ({
     logger,
     ttlMs: 0,
   });
+  const referenceResolver = referenceClient
+    ? createReferenceResolver({
+        referenceClient,
+        vehicleCatalogRepository: repositories.vehicleCatalog,
+        clock,
+        metrics,
+        logger,
+        ...referenceOptions,
+      })
+    : null;
+  const creationRecipientDirectory = referenceClient
+    ? createRemoteRecipientDirectory({
+        localDirectory: recipientDirectory,
+        referenceClient,
+        driverContactRepository: repositories.driverContacts,
+        clock,
+        metrics,
+        logger,
+        ...referenceOptions,
+      })
+    : recipientDirectory;
 
   const processDomainEvent = createProcessDomainEventUseCase({
     unitOfWork,
     registry,
-    recipientDirectory,
+    recipientDirectory: creationRecipientDirectory,
     driverContactRepository: repositories.driverContacts,
+    referenceResolver,
+    processedEventRepository: referenceResolver ? repositories.processedEvents : null,
     clock,
     metrics,
     logger,
@@ -95,7 +150,7 @@ const createTestContext = ({
   });
   const createManualNotification = createCreateManualNotificationUseCase({
     unitOfWork,
-    recipientDirectory,
+    recipientDirectory: creationRecipientDirectory,
     clock,
     metrics,
     logger,
@@ -149,6 +204,9 @@ const createTestContext = ({
     state: unitOfWork.state,
     repositories,
     recipientDirectory,
+    creationRecipientDirectory,
+    referenceResolver,
+    referenceClient,
     registry,
     useCases: {
       processDomainEvent,
@@ -188,5 +246,6 @@ module.exports = {
   createSilentLogger,
   createTestMetrics,
   createTestContext,
+  createFakeReferenceClient,
   eventEnvelope,
 };

@@ -1,8 +1,10 @@
 const { formatBogotaText } = require('../shared/time');
+const { vehicleLabel, vehicleDetail } = require('./vehicle-label');
 
 const buildIncidentReportTemplate = ({
   kind = 'SEVERE',
   vehicleId,
+  vehicle = null,
   incidentId,
   assignmentId,
   driverId,
@@ -12,10 +14,10 @@ const buildIncidentReportTemplate = ({
   const isMinor = kind === 'MINOR';
   const label = isMinor ? 'Incidente leve' : 'Incidente grave';
   const prefix = isMinor ? '' : '[URGENTE] ';
-  const subject = `${prefix}[FleetOps] ${label} en el vehículo ${vehicleId}`;
+  const subject = `${prefix}[FleetOps] ${label} en el vehículo ${vehicleLabel(vehicle, vehicleId)}`;
   const descriptionLine = /[.!?]$/.test(description) ? description : `${description}.`;
   const lines = [
-    `Incidente ${isMinor ? 'leve' : 'grave'} ${incidentId} reportado en el vehículo ${vehicleId} (asignación ${assignmentId}, conductor ${driverId}).`,
+    `Incidente ${isMinor ? 'leve' : 'grave'} ${incidentId} reportado en el vehículo ${vehicleDetail(vehicle, vehicleId)} (asignación ${assignmentId}, conductor ${driverId}).`,
     descriptionLine,
     `Fecha: ${formatBogotaText(reportedAt)}.`,
   ];

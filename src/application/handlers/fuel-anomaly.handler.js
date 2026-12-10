@@ -46,12 +46,18 @@ const fuelAnomalySchema = z
   })
   .passthrough();
 
-const buildPlan = (envelope) => {
+const references = (envelope) => {
+  const data = parseEventData(fuelAnomalySchema, envelope.data, envelope.event_type);
+  return { vehicle_id: data.vehicle_id };
+};
+
+const buildPlan = (envelope, context = {}) => {
   const data = parseEventData(fuelAnomalySchema, envelope.data, envelope.event_type);
   const fuelRecordId = data.fuel_record_id;
   const template = buildFuelAnomalyTemplate({
     fuelRecordId,
     vehicleId: data.vehicle_id,
+    vehicle: context.display?.vehicle ?? null,
     efficiency: data.efficiency_km_per_gallon,
     averageEfficiency: data.average_efficiency_km_per_gallon,
     totalCost: data.total_cost,
@@ -107,11 +113,13 @@ const buildPlan = (envelope) => {
 const fuelAnomalyHandler = {
   eventType: ALIAS_EVENT_TYPES[0],
   buildPlan,
+  references,
 };
 
 const consumoAnomaloHandler = {
   eventType: ALIAS_EVENT_TYPES[1],
   buildPlan,
+  references,
 };
 
 module.exports = {

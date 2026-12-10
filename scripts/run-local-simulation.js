@@ -39,6 +39,11 @@ const { buildScenarios } = require('./lib/event-scenarios');
 const { SEED_TARGETS, seedDirectory } = require('./lib/firestore-seed-directory');
 const { setupLocalStackResources } = require('./sqs-setup-localstack');
 const { createFirestoreClient } = require('../src/adapters/out/firestore/firestore.client');
+const {
+  createSimulationGateway,
+  referenceServiceEnv,
+  runReferenceSimulation,
+} = require('./lib/reference-simulation');
 
 const EXPECTED_SCENARIOS = Object.freeze([
   {
@@ -101,9 +106,11 @@ const log = (message) => {
 const printUsage = () => {
   process.stdout.write(
     [
-      'Uso: node scripts/run-local-simulation.js [--keep] [--help]',
+      'Uso: node scripts/run-local-simulation.js [--keep] [--reference] [--help]',
       '',
-      '  --keep   No detiene LocalStack ni el emulador de Firestore al terminar.',
+      '  --keep        No detiene LocalStack ni el emulador de Firestore al terminar.',
+      '  --reference   Activa REFERENCE_ENRICHMENT_ENABLED y REFERENCE_EVENTS_ENABLED con un',
+      '                Cognito/API Gateway falso y verifica las Fases 1 y 2 y el backfill.',
       '  --help   Muestra esta ayuda.',
       '',
       'El servicio siempre se detiene al finalizar. Solo se detienen las',
@@ -114,8 +121,12 @@ const printUsage = () => {
 };
 
 const parseArgs = (argv) => {
-  const options = { keep: false, help: false };
+  const options = { keep: false, help: false, reference: false };
   for (const argument of argv) {
+    if (argument === '--reference') {
+      options.reference = true;
+      continue;
+    }
     if (argument === '--keep') {
       options.keep = true;
       continue;
@@ -310,7 +321,7 @@ const ensureFirestoreEmulator = async () => {
   return child;
 };
 
-const buildServiceEnv = ({ queueUrl, dlqUrl, topicArn }) => {
+const buildServiceEnv = ({ queueUrl, dlqUrl, topicArn, extraEnv = {} }) => {
   const passthrough = [
     'PATH',
     'Path',
@@ -385,14 +396,15 @@ const buildServiceEnv = ({ queueUrl, dlqUrl, topicArn }) => {
     EMAIL_CB_RESET_MS: '1000',
     READINESS_TIMEOUT_MS: '3000',
     SHUTDOWN_TIMEOUT_MS: '5000',
+    ...extraEnv,
   });
 };
 
-const startService = ({ queueUrl, dlqUrl, topicArn, stdout, stderr }) => {
+const startService = ({ queueUrl, dlqUrl, topicArn, extraEnv, stdout, stderr }) => {
   log(`Iniciando servicio en el puerto ${SERVICE_PORT}...`);
   const child = spawn(process.execPath, ['src/main.js'], {
     cwd: REPO_ROOT,
-    env: buildServiceEnv({ queueUrl, dlqUrl, topicArn }),
+    env: buildServiceEnv({ queueUrl, dlqUrl, topicArn, extraEnv }),
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     detached: !IS_WINDOWS,
@@ -685,6 +697,7 @@ const main = async () => {
   let serviceChild = null;
   let firestoreClient = null;
   let sqsClient = null;
+  let gateway = null;
   const serviceStdout = createLineCollector();
   const serviceStderr = createLineCollector();
 
@@ -728,10 +741,19 @@ const main = async () => {
     await purgeQueue(sqsClient, resources.queueUrl, 'cola principal');
     await purgeQueue(sqsClient, resources.dlqUrl, 'DLQ');
 
+    let extraEnv = {};
+    if (options.reference) {
+      gateway = createSimulationGateway();
+      await gateway.start();
+      extraEnv = referenceServiceEnv(gateway);
+      log(`Gateway falso de referencia (Cognito/G7/G9/G2) en ${gateway.baseUrl}.`);
+    }
+
     serviceChild = startService({
       queueUrl: resources.queueUrl,
       dlqUrl: resources.dlqUrl,
       topicArn: resources.topicArn,
+      extraEnv,
       stdout: serviceStdout,
       stderr: serviceStderr,
     });
@@ -787,6 +809,35 @@ const main = async () => {
       result,
     });
 
+    if (options.reference) {
+      log('Fase de referencia: enriquecimiento, eventos de G9 y backfill...');
+      const reference = await runReferenceSimulation({
+        db: firestoreClient.db,
+        sqsClient,
+        queueUrl: resources.queueUrl,
+        dlqUrl: resources.dlqUrl,
+        awsConfig: {
+          region: AWS_REGION,
+          endpoint: LOCALSTACK_ENDPOINT,
+          credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
+        },
+        serviceBaseUrl: SERVICE_BASE_URL,
+        gateway,
+        log,
+      });
+      process.stdout.write('\n=== Fase de referencia (Fases 1 y 2) ===\n');
+      process.stdout.write(`${JSON.stringify(reference.summary, null, 2)}\n`);
+      if (reference.failures.length > 0) {
+        process.stdout.write('\nFallaron las siguientes verificaciones de referencia:\n');
+        for (const failure of reference.failures) {
+          process.stdout.write(`  - ${failure}\n`);
+        }
+        result.failures.push(...reference.failures);
+      } else {
+        process.stdout.write('\nTodas las verificaciones de referencia pasaron.\n');
+      }
+    }
+
     if (result.failures.length > 0) {
       if (serviceStderr.lines.length > 0) {
         process.stderr.write('\nÚltimas líneas de stderr del servicio:\n');
@@ -798,6 +849,9 @@ const main = async () => {
     if (serviceChild) {
       killProcessTree(serviceChild);
       log('Servicio detenido.');
+    }
+    if (gateway) {
+      await gateway.stop().catch(() => {});
     }
     if (firestoreClient) {
       await firestoreClient.close().catch(() => {});

@@ -25,6 +25,38 @@ const optionalEmail = z.preprocess(
   z.string().trim().email().nullable(),
 );
 
+const optionalText = z.preprocess(
+  (value) => (value === '' || value === undefined ? undefined : value),
+  z.string().trim().min(1).optional(),
+);
+// Las URL de referencia exigen https. Solo fuera de producción se acepta http hacia
+// loopback (127.0.0.1/localhost), para la simulación local con un gateway falso.
+const optionalReferenceUrl = z.preprocess(
+  (value) => (value === '' || value === undefined ? undefined : value),
+  z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value), { message: 'Debe usar https' })
+    .optional(),
+);
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const isAllowedReferenceUrl = (value, nodeEnv) => {
+  if (!value || value.startsWith('https://')) {
+    return true;
+  }
+  return nodeEnv !== 'production' && LOOPBACK_HOSTS.has(new URL(value).hostname);
+};
+const REFERENCE_URL_FIELDS = Object.freeze(['API_GATEWAY_URL', 'M2M_TOKEN_URL']);
+
+const REFERENCE_REQUIRED_FIELDS = Object.freeze([
+  'API_GATEWAY_URL',
+  'M2M_TOKEN_URL',
+  'M2M_CLIENT_ID',
+  'M2M_CLIENT_SECRET',
+]);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -127,8 +159,42 @@ const envSchema = z
 
     READINESS_TIMEOUT_MS: integer(3000, 1),
     SHUTDOWN_TIMEOUT_MS: integer(10000, 1),
+
+    REFERENCE_ENRICHMENT_ENABLED: boolean.default(false),
+    API_GATEWAY_URL: optionalReferenceUrl,
+    M2M_TOKEN_URL: optionalReferenceUrl,
+    M2M_CLIENT_ID: optionalText,
+    M2M_CLIENT_SECRET: optionalText,
+    REFERENCE_HTTP_TIMEOUT_MS: integer(1000, 1),
+    REFERENCE_ENRICHMENT_BUDGET_MS: integer(2500, 1),
+    REFERENCE_VEHICLE_CACHE_TTL_MS: integer(3600000, 1),
+    REFERENCE_DRIVER_CACHE_TTL_MS: integer(900000, 1),
+    REFERENCE_NEGATIVE_CACHE_TTL_MS: integer(60000, 1),
+    REFERENCE_CB_FAILURE_THRESHOLD: integer(5, 1),
+    REFERENCE_CB_RESET_MS: integer(30000, 1),
+    REFERENCE_EVENTS_ENABLED: boolean.default(false),
   })
   .superRefine((value, context) => {
+    for (const field of REFERENCE_URL_FIELDS) {
+      if (!isAllowedReferenceUrl(value[field], value.NODE_ENV)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${field} debe usar https`,
+        });
+      }
+    }
+    if (value.REFERENCE_ENRICHMENT_ENABLED) {
+      for (const field of REFERENCE_REQUIRED_FIELDS) {
+        if (!value[field]) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} es obligatoria cuando REFERENCE_ENRICHMENT_ENABLED=true`,
+          });
+        }
+      }
+    }
     if (value.EMAIL_PROVIDER === 'smtp' && (!value.SMTP_USER || !value.SMTP_PASSWORD)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -252,6 +318,23 @@ const loadConfig = (environment = process.env) => {
     health: Object.freeze({
       readinessTimeoutMs: value.READINESS_TIMEOUT_MS,
       shutdownTimeoutMs: value.SHUTDOWN_TIMEOUT_MS,
+    }),
+    reference: Object.freeze({
+      enabled: value.REFERENCE_ENRICHMENT_ENABLED,
+      apiGatewayUrl: value.API_GATEWAY_URL ? value.API_GATEWAY_URL.replace(/\/+$/, '') : null,
+      tokenUrl: value.M2M_TOKEN_URL ?? null,
+      clientId: value.M2M_CLIENT_ID ?? null,
+      clientSecret: value.M2M_CLIENT_SECRET ?? null,
+      httpTimeoutMs: value.REFERENCE_HTTP_TIMEOUT_MS,
+      enrichmentBudgetMs: value.REFERENCE_ENRICHMENT_BUDGET_MS,
+      vehicleCacheTtlMs: value.REFERENCE_VEHICLE_CACHE_TTL_MS,
+      driverCacheTtlMs: value.REFERENCE_DRIVER_CACHE_TTL_MS,
+      negativeCacheTtlMs: value.REFERENCE_NEGATIVE_CACHE_TTL_MS,
+      circuitBreakerThreshold: value.REFERENCE_CB_FAILURE_THRESHOLD,
+      circuitBreakerResetMs: value.REFERENCE_CB_RESET_MS,
+    }),
+    referenceEvents: Object.freeze({
+      enabled: value.REFERENCE_EVENTS_ENABLED,
     }),
   });
 };

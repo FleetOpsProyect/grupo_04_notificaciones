@@ -17,7 +17,7 @@ EC2 (misma instancia)
 
 - Los tres contenedores usan `network_mode: host` para alcanzar `127.0.0.1:3000`, porque la app
   publica su puerto solo en loopback. Escuchan en `127.0.0.1` por configuración, no por Docker.
-- **No se abre ningún puerto en el Security Group.** Sigue siendo `22`, `80` y `443`.
+- **No se abre ningún puerto en el Security Group.** Sigue siendo `22`, `80` y `443` (verificado 2026-12-08).
 - `docker-compose.prod.yml` no cambia; el monitoreo es un compose aparte y el CD no lo toca.
 - **El monitoreo vive en `/opt/fleetops-monitoring`, no en `/opt/fleetops`, y usa el proyecto
   compose `fleetops-monitoring`.** El CD ejecuta `up -d --remove-orphans` con
@@ -27,10 +27,9 @@ EC2 (misma instancia)
 - Para instalarlo **no hace falta pasar nada a `main`**: el CD no despliega el monitoreo. Solo
   necesita la app que ya corre en la EC2 con `/metrics` en `127.0.0.1:3000`. Se recomienda copiar
   los archivos después de mergear el PR en `develop`, para instalar lo revisado.
-- En la EC2 ya corren `cadvisor` (`18080`) y `node-exporter` (`19100`), levantados con `docker run`
-  fuera de este compose (revisado el 2026-12-06). El Security Group los bloquea desde Internet y no
-  usan los puertos de este monitoreo. Esta guía no los toca: antes de retirarlos, confirmar con el
-  equipo quién los usa.
+- En la EC2 corrían `cadvisor` (`18080`) y `node-exporter` (`19100`), levantados con `docker run`
+  fuera de este compose. Fueron retirados el 2026-12-08; sus reglas `18080`/`19100` también se
+  retiraron del Security Group (verificado 2026-12-08).
 
 ## Archivos
 

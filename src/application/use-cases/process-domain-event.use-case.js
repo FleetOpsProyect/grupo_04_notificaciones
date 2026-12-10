@@ -19,6 +19,8 @@ const createProcessDomainEventUseCase = ({
   registry,
   recipientDirectory,
   driverContactRepository = null,
+  referenceResolver = null,
+  processedEventRepository = null,
   clock,
   metrics,
   logger,
@@ -30,6 +32,13 @@ const createProcessDomainEventUseCase = ({
     }
     const email = (await recipientDirectory?.resolve(role, notification)) ?? null;
     return { email, source: null };
+  };
+
+  const countDriverResolution = (item) => {
+    if (item.recipient_role === RecipientRole.DRIVER) {
+      metrics?.recipientEmailResolution?.inc({ source: item.recipient_email_source ?? 'NONE' });
+    }
+    return item;
   };
 
   const resolveRecipients = async (notifications) =>
@@ -69,7 +78,51 @@ const createProcessDomainEventUseCase = ({
           recipient_email_source: resolution.source ?? null,
         };
       }),
-    );
+    ).then((items) => items.map(countDriverResolution));
+
+  const hasReferences = (references) =>
+    Boolean(references) && Object.values(references).some((value) => Boolean(value));
+
+  // Lectura previa no autoritativa: evita llamadas HTTP para duplicados evidentes.
+  // La verificación transaccional de processed_events sigue siendo la que decide.
+  const isKnownDuplicate = async (eventId) => {
+    if (!processedEventRepository) {
+      return false;
+    }
+    try {
+      return await processedEventRepository.exists(eventId);
+    } catch {
+      return false;
+    }
+  };
+
+  // El enriquecimiento ocurre fuera de la transacción y nunca lanza: un fallo de G7/G2 deja
+  // el texto con el UUID y no manda el evento a la DLQ. references() valida igual que buildPlan,
+  // así que un evento inválido falla antes de hacer cualquier llamada HTTP.
+  const buildDisplay = async (handler, envelope) => {
+    if (!referenceResolver || typeof handler.references !== 'function') {
+      return null;
+    }
+    const references = handler.references(envelope);
+    if (!hasReferences(references) || (await isKnownDuplicate(envelope.event_id))) {
+      return null;
+    }
+    try {
+      return await referenceResolver.enrich(references);
+    } catch (error) {
+      logger?.warn(
+        {
+          event_id: envelope.event_id,
+          event_type: envelope.event_type,
+          error_name: error?.name ?? null,
+          error_code: error?.code ?? null,
+        },
+        'Fallo al enriquecer el evento; se usan los datos originales',
+      );
+      metrics?.referenceEnrichmentFallback?.inc({ reason: 'error' });
+      return null;
+    }
+  };
 
   return async function processDomainEvent(envelope, context = {}) {
     const handler = registry.resolve(envelope.event_type);
@@ -78,7 +131,8 @@ const createProcessDomainEventUseCase = ({
       return { status: 'ignored', reason: 'unsupported_event_type' };
     }
 
-    const plan = handler.buildPlan(envelope, context);
+    const display = await buildDisplay(handler, envelope);
+    const plan = handler.buildPlan(envelope, display ? { ...context, display } : context);
     if (plan === null) {
       logger?.info(
         { event_id: envelope.event_id, event_type: envelope.event_type },

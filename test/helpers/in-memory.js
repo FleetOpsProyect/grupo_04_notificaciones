@@ -14,6 +14,8 @@ const createInMemoryState = () => ({
   outboxEvents: new Map(),
   notificationRecipients: new Map(),
   driverContacts: new Map(),
+  vehicleCatalog: new Map(),
+  driverCatalog: new Map(),
 });
 
 const createInMemoryRepositories = (state = createInMemoryState()) => {
@@ -257,6 +259,9 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     async findById(driverId) {
       return state.driverContacts.get(driverId) ?? null;
     },
+    async save(contact) {
+      state.driverContacts.set(contact.driver_id, contact);
+    },
     async upsertFromEvent({
       driver_id: driverId,
       email,
@@ -282,6 +287,43 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
       state.driverContacts.set(driverId, updated);
       return updated;
     },
+    async upsertFromDirectory({ driver_id: driverId, email, updated_at, updated_by }) {
+      if (!driverId || !email) {
+        return null;
+      }
+      const current = state.driverContacts.get(driverId) ?? null;
+      if (current && (current.source === DriverContactSource.ADMIN || current.active !== true)) {
+        return current;
+      }
+      const updated = {
+        driver_id: driverId,
+        email,
+        active: true,
+        source: DriverContactSource.API,
+        updated_at,
+        updated_by: updated_by ?? 'reference-api',
+      };
+      state.driverContacts.set(driverId, updated);
+      return updated;
+    },
+  };
+
+  const vehicleCatalog = {
+    async findById(vehicleId) {
+      return state.vehicleCatalog.get(vehicleId) ?? null;
+    },
+    async upsert(entry) {
+      state.vehicleCatalog.set(entry.vehicle_id, entry);
+    },
+  };
+
+  const driverCatalog = {
+    async findById(driverId) {
+      return state.driverCatalog.get(driverId) ?? null;
+    },
+    async save(entry) {
+      state.driverCatalog.set(entry.driver_id, entry);
+    },
   };
 
   return {
@@ -291,6 +333,8 @@ const createInMemoryRepositories = (state = createInMemoryState()) => {
     outboxEvents,
     notificationRecipients,
     driverContacts,
+    vehicleCatalog,
+    driverCatalog,
   };
 };
 
@@ -319,7 +363,37 @@ const createInMemoryUnitOfWork = (state = createInMemoryState()) => {
   };
 };
 
+// Unidad de trabajo del flujo de referencia (G9): revierte processed_events, driver_catalog y
+// driver_contacts si el trabajo falla.
+const createInMemoryReferenceUnitOfWork = (state = createInMemoryState()) => {
+  const repositories = createInMemoryRepositories(state);
+  return {
+    state,
+    repositories,
+    async run(work) {
+      const snapshot = {
+        processedEvents: new Map(state.processedEvents),
+        driverCatalog: new Map(state.driverCatalog),
+        driverContacts: new Map(state.driverContacts),
+      };
+      try {
+        return await work({
+          processedEvents: repositories.processedEvents,
+          driverCatalog: repositories.driverCatalog,
+          driverContacts: repositories.driverContacts,
+        });
+      } catch (error) {
+        state.processedEvents = snapshot.processedEvents;
+        state.driverCatalog = snapshot.driverCatalog;
+        state.driverContacts = snapshot.driverContacts;
+        throw error;
+      }
+    },
+  };
+};
+
 module.exports = {
+  createInMemoryReferenceUnitOfWork,
   createInMemoryState,
   createInMemoryRepositories,
   createInMemoryUnitOfWork,
