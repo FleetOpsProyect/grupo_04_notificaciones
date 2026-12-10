@@ -12,6 +12,27 @@ const validEnvelope = {
   data: { incident_id: 'inc-1' },
 };
 
+// Ejemplo real enviado por G3 Mantenimiento (CloudEvents 1.0).
+const g3CloudEvent = {
+  specversion: '1.0',
+  id: 'evt-mpr-9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  type: 'com.fleetops.mantenimiento.preventivo.requerido',
+  source: '/servicios/ms-mantenimiento',
+  time: '2026-12-09T23:57:00Z',
+  datacontenttype: 'application/json',
+  data: {
+    orden_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+    mantenimiento_id: '755ea1b0-9f2b-42df-94b1-c87a12345678',
+    vehiculo_id: '01960000-0000-7000-8000-000000000001',
+    tipo_mantenimiento: 'PREVENTIVO',
+    motivo: 'KILOMETRAJE_SUPERADO',
+    kilometraje_actual: 25400,
+    umbral_km: 10000,
+    dias_transcurridos: 195,
+    timestamp: '2026-12-09T23:57:00Z',
+  },
+};
+
 const buildMessage = (overrides = {}) => ({
   MessageId: 'msg-1',
   ReceiptHandle: 'rh-1',
@@ -186,5 +207,29 @@ describe('consumidor SQS', () => {
     expect(commandsOf(sqsClient, 'DeleteMessageCommand')).toHaveLength(1);
     expect(deadLetterPublisher.publish).not.toHaveBeenCalled();
     expect([...context.state.notifications.values()][0].subject).toContain('VEH-001');
+  });
+
+  test('un CloudEvent de G3 no va a la DLQ y llega normalizado al caso de uso', async () => {
+    const processDomainEvent = jest.fn().mockResolvedValue({ status: 'ignored' });
+    const { handler, message, sqsClient, deadLetterPublisher } = buildHarness({
+      processDomainEvent,
+      overrides: {
+        Body: JSON.stringify(g3CloudEvent),
+        MessageAttributes: {
+          event_type: { DataType: 'String', StringValue: g3CloudEvent.type },
+        },
+      },
+    });
+
+    await handler(message);
+
+    expect(deadLetterPublisher.publish).not.toHaveBeenCalled();
+    expect(processDomainEvent).toHaveBeenCalledTimes(1);
+    const [envelope] = processDomainEvent.mock.calls[0];
+    expect(envelope.event_id).toBe('evt-mpr-9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d');
+    expect(envelope.event_type).toBe(g3CloudEvent.type);
+    expect(envelope.occurred_at).toBe(g3CloudEvent.time);
+    expect(envelope.data).toEqual(g3CloudEvent.data);
+    expect(commandsOf(sqsClient, 'DeleteMessageCommand')).toHaveLength(1);
   });
 });
