@@ -39,7 +39,7 @@ EC2 (misma instancia)
 | `prometheus/prometheus.yml`                       | Scrape de la app, node_exporter y el propio Prometheus                    |
 | `grafana/provisioning/datasources/prometheus.yml` | Datasource `Prometheus` (uid `prometheus`)                                |
 | `grafana/provisioning/dashboards/dashboards.yml`  | Carga del dashboard en la carpeta `FleetOps`                              |
-| `grafana/provisioning/alerting/alert-rules.yml`   | 8 alertas evaluadas por Grafana                                           |
+| `grafana/provisioning/alerting/alert-rules.yml`   | 10 alertas evaluadas por Grafana                                          |
 | `grafana/dashboards/fleetops-notifications.json`  | Dashboard `FleetOps — Notificaciones`                                     |
 | `verify.sh`                                       | Verificación de solo lectura en la EC2                                    |
 
@@ -201,23 +201,26 @@ revisar en Grafana y en Prometheus, consultas de ejemplo y problemas comunes) es
 Revisión rápida después de instalar:
 
 - `Connections > Data sources > Prometheus`: `Save & test` responde OK.
-- `Dashboards > FleetOps > FleetOps — Notificaciones`: paneles con datos.
-- `Alerting > Alert rules > FleetOps`: las 8 alertas en estado `Normal` (o `Firing` si aplica).
+- `Dashboards > FleetOps > FleetOps — Notificaciones`: paneles con datos, incluida la fila
+  `Enriquecimiento (M2M)` (Circuit Breaker de G7/G9/G2, fallbacks, caché y origen del correo).
+- `Alerting > Alert rules > FleetOps`: las 10 alertas en estado `Normal` (o `Firing` si aplica).
 - Prometheus, en `http://127.0.0.1:9090/targets`: `notification-service`, `node` y `prometheus`
   en `UP`.
 
 ## Alertas
 
-| Alerta                            | Condición                                                         | Durante |
-| --------------------------------- | ----------------------------------------------------------------- | ------- |
-| Servicio caído                    | `up{job="notification-service"} < 1`                              | 2 min   |
-| Errores 5xx altos                 | 5xx / total de la API > 5 % (sin `/metrics`, `/health`, `/ready`) | 5 min   |
-| Latencia p95 alta                 | p95 de `http_request_duration_seconds` > 2 s                      | 5 min   |
-| DLQ con mensajes                  | `dlq_depth > 0`                                                   | 5 min   |
-| Outbox pendiente alto             | `outbox_pending > 50`                                             | 10 min  |
-| Circuit Breaker de correo abierto | `notification_circuit_breaker_state{state="open"} = 1`            | 5 min   |
-| Cola acumulada                    | `queue_depth > 100`                                               | 10 min  |
-| Disco bajo en la EC2              | disco libre en `/` < 15 %                                         | 10 min  |
+| Alerta                                | Condición                                                                | Durante |
+| ------------------------------------- | ------------------------------------------------------------------------ | ------- |
+| Servicio caído                        | `up{job="notification-service"} < 1`                                     | 2 min   |
+| Errores 5xx altos                     | 5xx / total de la API > 5 % (sin `/metrics`, `/health`, `/ready`)        | 5 min   |
+| Latencia p95 alta                     | p95 de `http_request_duration_seconds` > 2 s                             | 5 min   |
+| DLQ con mensajes                      | `dlq_depth > 0`                                                          | 5 min   |
+| Outbox pendiente alto                 | `outbox_pending > 50`                                                    | 10 min  |
+| Circuit Breaker de correo abierto     | `notification_circuit_breaker_state{state="open"} = 1`                   | 5 min   |
+| Circuit Breaker de referencia abierto | `reference_circuit_breaker_state{state="open"} = 1` (cualquier servicio) | 5 min   |
+| Fallbacks de enriquecimiento altos    | `increase(reference_enrichment_fallback_total[15m]) > 10`                | 5 min   |
+| Cola acumulada                        | `queue_depth > 100`                                                      | 10 min  |
+| Disco bajo en la EC2                  | disco libre en `/` < 15 %                                                | 10 min  |
 
 - **Sin contact points externos:** no hay correo, Slack ni webhooks (`GF_SMTP_ENABLED=false`). Las
   alertas se ven en `Alerting > Alert rules`. La política por defecto de Grafana intenta usar su

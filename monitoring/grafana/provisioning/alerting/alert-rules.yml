@@ -266,6 +266,92 @@ groups:
           severity: warning
           service: notification-service
         isPaused: false
+      - uid: fleetops-notif-reference-breaker-open
+        title: Circuit Breaker de referencia abierto
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(reference_circuit_breaker_state{job="notification-service",state="open"}) or vector(0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Un Circuit Breaker de referencia (G7/G9/G2) sigue abierto
+          description: El API Gateway o un servicio de referencia falla; los avisos salen con el dato original (UUID o correo del evento) hasta que el circuito se cierre. Revisar el panel Enriquecimiento (M2M).
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
+      - uid: fleetops-notif-reference-fallbacks
+        title: Fallbacks de enriquecimiento altos
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(increase(reference_enrichment_fallback_total{job="notification-service"}[15m])) or vector(0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 10
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: Muchos avisos salen sin enriquecer
+          description: Más de 10 fallbacks en 15 minutos (G9 no disponible, conductor sin correo o error). Revisar el motivo en el panel Fallbacks del enriquecimiento.
+        labels:
+          severity: warning
+          service: notification-service
+        isPaused: false
       - uid: fleetops-notif-queue-depth
         title: Cola acumulada
         condition: C
